@@ -222,7 +222,7 @@ function files_stats_auto_sort(fpre_cnt, fext_cnt, fcount) {
     var audios = getcnt(['mp3', 'wav', 'ogg', 'aac']);
     if ((imgs / fcount) > 0.8) {
         uitype = 'photo_gallery';
-    } else if ([vids, audios, fwithprefix].some((c) => (c / fcount) > 0.82)) {
+    } else if ([vids, audios, fwithprefix].some((c) => (c / fcount) > 0.7)) {
         uitype = 'media_season';
     } else if (vids == 1 && ((fcount < 6) || (getcnt(['nfo']) > 0))) {
         uitype = 'tvshow_episode';
