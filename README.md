@@ -28,6 +28,7 @@ Most self-hosted file managers require a Python, Node, or PHP backend. nginx-exp
 - **LAN auto-login** — local network clients get access without credentials
 - **Multi-user with per-path ACL** — each user can be scoped to different directory trees
 - **Chunked uploads** — reliably transfer large files without timeouts
+- **Film player** — subtitles from `.srt` files next to the film (`film.srt`, `film.fr.srt`…) and from inside `.mkv` films
 - **Smart media mode** — auto-detects photo galleries and TV episode directories and sorts accordingly
 - **Brute-force protection** — login rate-limited to 1 request/minute per IP via `limit_req`
 - **Hardened container** — runs with `--cap-drop=ALL`, read-only mounts, and a tmpfs temp dir

@@ -57,7 +57,7 @@ class Node {
     set innerText(t) { this.text = t; }
 }
 const page = {
-    QUnit, File, Blob,
+    QUnit, File, Blob, Response, MessageChannel, TextEncoder, TextDecoder, CompressionStream, DecompressionStream,
     console: { log() {}, error() {}, warn() {}, info() {} },
     document: { createElement: (tag) => new Node(tag), createTextNode: (t) => ({ innerText: t }) },
 };
