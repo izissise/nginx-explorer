@@ -6,6 +6,9 @@ function onWindowLoad(callback) {
     }
 }
 
+// LG TVs of 2020 have Chrome 68, this came with 69
+Array.prototype.flatMap = Array.prototype.flatMap || function(change) { return [].concat(...this.map(change)); };
+
 function dom(select) {
     return document.querySelectorAll(select);
 }
@@ -206,11 +209,11 @@ function insert_accesses(accesses, loc) {
         return true; // just an empty directory we have access
     }
     return el('pre', {},
-        accesses.map((a) => [el('a', {
+        accesses.flatMap((a) => [el('a', {
                 href: a[a.length - 1] == '/' ? a : a + '/',
                 innerText: a,
             }, [], {}), document.createTextNode("\n")]
-        ).flat()
+        )
     );
 }
 

@@ -66,6 +66,7 @@ const page = {
     document: { location: { pathname: '/' }, createElement: (tag) => new Node(tag), createTextNode: (t) => ({ innerText: t }), addEventListener() {} },
 };
 vm.createContext(page);
+vm.runInContext('delete Array.prototype.flatMap', page); // like the LG TVs of 2020
 const tests = process.argv.slice(2);
 // same order as in a browser: the test files first (g_this_script = 'inside_test' keeps the app from starting), then the app
 for (const f of [...tests.map((t) => '/ngxp/test/' + t), '/ngxp/main.js', '/ngxp/video.js', '/ngxp/tv.js']) {
@@ -79,8 +80,8 @@ QUnit.start();
 JS
 }
 
-@test "the app runs in the browsers of TVs from 2020: no ?. nor ??" {
-    run grep -nE '\?\.[a-zA-Z(\[]|\?\?' "$BATS_TEST_DIRNAME"/../main.js "$BATS_TEST_DIRNAME"/../video.js "$BATS_TEST_DIRNAME"/../tv.js
+@test "the app runs in the browsers of TVs from 2020: no ?. nor ?? nor flat()" {
+    run grep -nE '\?\.[a-zA-Z(\[]|\?\?|\.flat\(' "$BATS_TEST_DIRNAME"/../main.js "$BATS_TEST_DIRNAME"/../video.js "$BATS_TEST_DIRNAME"/../tv.js
     assert_failure 1
 }
 

@@ -392,6 +392,10 @@ function subtitles_tests() {
         assert.equal(play_to(again, 0), 0, 'back to the start');
         assert.deepEqual([500, 960].map((time) => play_to(again, time)), [500, 0], 'seen to its end');
         assert.equal(localStorage.getItem(KEY), null, 'nothing stays');
+        const clip = Object.assign(opened(), { duration: 44 });
+        play_to(clip, 40);
+        clip.ended = true;
+        assert.equal(play_to(clip, 44), 0, 'a clip whose last part is short');
     });
 
     QUnit.module('line_loader', function() {

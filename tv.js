@@ -426,7 +426,7 @@ function loading_plan({ ahead, left, room, speed, rate }) {
 function film_loader(video, size, play) {
     const seconds = () => performance.now() / 1000;
     const opened = seconds();
-    let samples = [{ now: opened, has: 0, until: 0 }], is_filling = false, grew = opened, note = '';
+    let samples = [{ now: opened, has: 0, until: 0 }], is_filling = false, has_jumped = false, grew = opened, note = '';
     const ahead = () => {
         const { buffered, currentTime } = video;
         for (let i = 0; i < buffered.length; i++) {
@@ -448,7 +448,7 @@ function film_loader(video, size, play) {
     const check = (now = seconds()) => {
         const { currentTime, duration, playbackRate: rate, seeking } = video, left = duration - currentTime;
         const has = ahead(), until = currentTime + has, bytes = size / duration; // of a second of film
-        if (!duration || seeking) { samples = [{ now, has: 0, until: currentTime }]; } // all may be there at the next check
+        if (!duration || seeking || has_jumped) { samples = [{ now, has: 0, until: currentTime }]; has_jumped = false; } // all may be there at the next check
         else if (until * bytes > (now - opened) * FASTEST_NETWORK) { return; } // a Hisense TV first says that all of it is there
         else if (!samples.length || until > samples[samples.length - 1].until) { samples.push({ now: grew = now, has, until }); }
         while (samples.length > 2 && now - samples[1].now > LOAD_WINDOW_SECONDS) { samples.shift(); }
@@ -475,6 +475,7 @@ function film_loader(video, size, play) {
         }
     };
     video.addEventListener('play', () => { is_filling = false; }); // OK was pressed
+    video.addEventListener('seeking', () => { has_jumped = true; }); // may be over at the next check
     video.addEventListener('waiting', () => { if (!video.seeking && ahead() < 2) { fill(); } });
     return { fill, check, is_filling: () => is_filling, note: () => note, cancel: () => { is_filling = false; } };
 }

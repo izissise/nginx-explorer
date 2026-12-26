@@ -97,6 +97,23 @@ function previews_tests() {
         }, { frame: async (link) => { if (link == 'a.avi') { throw new Error('codec'); } return 'frame of ' + link; } }));
     });
 
+    QUnit.test('previews go on once the film is closed', async function(assert) {
+        const listeners = {}, original = document.addEventListener;
+        document.addEventListener = (type, listener) => { listeners[type] = listener; };
+        try {
+            await directory([['a.mkv'], ['b.mkv']], async (page) => {
+                page.open_films = ['a film'];
+                page.scroll(0, 1);
+                await settled();
+                assert.equal(page.asked.length, 0);
+                page.open_films = [];
+                (listeners.click || (() => {}))();
+                await settled();
+                assert.equal(page.asked.join(), 'a.mkv,b.mkv');
+            });
+        } finally { document.addEventListener = original; }
+    });
+
     QUnit.module('keep', function() {
         QUnit.test('forget_previews, only them', function(assert) {
             localStorage.setItem('of another page', 'a');

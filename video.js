@@ -32,9 +32,9 @@ function keep_place(video, key) {
     let place = Number(localStorage.getItem(key)); // 0 when there is none
     video.addEventListener('loadedmetadata', () => { if (place) { video.currentTime = place; } }, { once: true });
     video.addEventListener('timeupdate', () => {
-        const { currentTime, duration, seeking } = video;
+        const { currentTime, duration, seeking, ended } = video;
         const is_closed = !duration; // its time is 0 then
-        if (is_closed || seeking || Math.abs(currentTime - place) < PLACE_EVERY_SECONDS) { return; }
+        if (is_closed || seeking || !ended && Math.abs(currentTime - place) < PLACE_EVERY_SECONDS) { return; }
         place = currentTime;
         const is_in_the_middle = place > 30 && place < duration * .95; // the last part is the credits
         if (is_in_the_middle) { keep(key, place); } else { localStorage.removeItem(key); }
@@ -659,7 +659,7 @@ function setup_previews(rows, uitype) {
         }
         is_working = false;
     };
-    document.addEventListener('fullscreenchange', work); // goes on after a film
+    for (const event of ['fullscreenchange', 'click']) { document.addEventListener(event, work); } // goes on after a film
     const films = new Map();
     const observer = new IntersectionObserver((entries) => {
         for (const { target, isIntersecting } of entries) { on_screen[isIntersecting ? 'add' : 'delete'](films.get(target)); }

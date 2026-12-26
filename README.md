@@ -21,7 +21,7 @@
 
 ## Why nginx-explorer?
 
-Most self-hosted file managers require a Python, Node, or PHP backend. nginx-explorer needs **only Nginx**. The entire application is two `.js` files, one `.css` file, and an Nginx config — no build step, no `npm install`, no app server.
+Most self-hosted file managers require a Python, Node, or PHP backend. nginx-explorer needs **only Nginx**. The entire application is three `.js` files, one `.css` file, and an Nginx config — no build step, no `npm install`, no app server.
 
 - **No backend code** — Nginx handles file serving, auth, and routing
 - **No JavaScript dependencies** — vanilla JS, runs in any browser

@@ -128,19 +128,22 @@ function remote_tests() {
                 return [video.paused ? 'waits' : 'plays', loader.note()];
             };
             loader.fill(start);
-            return { video, loader, run, network: (now) => { speed = now; } };
+            return { video, listeners, loader, run, network: (now) => { speed = now; } };
         };
         QUnit.test('film_loader: a normal film starts at once', function(assert) {
             const { run } = on_network({ speed: 5, room: 40 });
             for (let i = 0; i < 90; i++) { assert.deepEqual(run(1), ['plays', ''], 'and there is nothing to say'); }
         });
         QUnit.test('film_loader: all that the browser keeps is there at once', function(assert) {
-            const { run, video } = on_network({ speed: 500, room: 80 });
+            const { run, video, listeners: on } = on_network({ speed: 500, room: 80 });
             for (let i = 0; i < 90; i++) { assert.deepEqual(run(1), ['plays', '']); }
             video.seeking = true;
             run(1);
             Object.assign(video, { seeking: false, currentTime: 600, loaded: 600 });
             for (let i = 0; i < 90; i++) { assert.deepEqual(run(1), ['plays', ''], 'also after a jump'); }
+            Object.assign(video, { currentTime: 100, loaded: 110 });
+            on.seeking();
+            for (let i = 0; i < 9; i++) { assert.deepEqual(run(1), ['plays', ''], 'a jump too short to be seen'); }
         });
         QUnit.test('film_loader: waits for no stop until the end', function(assert) {
             const { run, video } = on_network({ speed: .8, duration: 100 });
