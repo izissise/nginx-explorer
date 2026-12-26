@@ -62,11 +62,17 @@ function hide_subtitle_files(rows) {
 
 /* The keys of the remote */
 
+// Many TVs give these keys no name, or one of their own
+var KEY_OF_CODE = {
+    461: 'GoBack', 10009: 'GoBack', // LG and Hisense, Samsung
+    415: 'MediaPlay', 19: 'MediaPause', 463: 'MediaPlayPause', 412: 'MediaRewind', 417: 'MediaFastForward',
+    403: 'ColorF0Red', 404: 'ColorF1Green', 405: 'ColorF2Yellow', 406: 'ColorF3Blue',
+};
 var LISTING_KEYS = { ArrowUp: move_focus, ArrowDown: move_focus, ArrowLeft: move_focus, ArrowRight: move_focus };
 var remote_keys = LISTING_KEYS; // what each key does now, open_screen() changes it
 
 function on_remote_key(event) {
-    const { key, target } = event;
+    const { target } = event, key = KEY_OF_CODE[event.keyCode] || event.key;
     if (event.altKey || event.ctrlKey || event.metaKey) { return; } // a shortcut of the browser
     const is_text = ['text', 'password'].includes(target.type);
     if (is_text && ['ArrowLeft', 'ArrowRight'].includes(key)) { return; } // moves in the text
@@ -136,10 +142,14 @@ function on_tile_click(event) {
     if (TV_IMAGES.includes(ext)) {
         event.preventDefault();
         open_image_on_tv(tile);
-    } else if (FILM_EXTENSIONS.includes(ext) || TV_SOUNDS.includes(ext)) {
+    } else if (is_playable(tile)) {
         event.preventDefault();
         open_film_on_tv(tile);
     }
+}
+
+function is_playable({ dataset }) {
+    return [...FILM_EXTENSIONS, ...TV_SOUNDS].includes(file_ext(dataset.link));
 }
 
 // Shows an element over the whole page until Back. `keys` replaces what the remote does meanwhile,
@@ -190,7 +200,7 @@ function open_film_on_tv(tile) {
     const play = () => video.play().catch(log_failure(link));
     const play_or_pause = () => { if (video.paused) { play(); } else { video.pause(); } };
     const next_subtitles = () => film.next();
-    const next_speed = () => { video.playbackRate = TV_SPEEDS[(TV_SPEEDS.indexOf(video.playbackRate) + 1) % TV_SPEEDS.length]; };
+    const next_speed = () => { const speeds = tv_speeds(); video.playbackRate = speeds[(speeds.indexOf(video.playbackRate) + 1) % speeds.length]; };
     const to_vlc = () => { if (has_vlc()) { video.pause(); play_in_vlc(link); } };
     const once = (action) => ({ repeat }) => { if (!repeat) { action(); } }; // not again while the key is held
 
@@ -208,6 +218,12 @@ function open_film_on_tv(tile) {
     bar.progress.addEventListener('click', ({ offsetX }) => { video.currentTime = offsetX / bar.progress.offsetWidth * video.duration; });
 
     let tile_after = tile;
+    const open_other = (step) => once(() => {
+        const films = tiles().filter(is_playable), other = films[films.indexOf(tile) + step];
+        if (!other) { return; } // this is the first one or the last one
+        close();
+        other.click();
+    });
     const close = open_screen(player, {
         Enter: press_or_hold(play_or_pause, to_vlc),
         ArrowLeft: seeker.move(-10),
@@ -220,6 +236,10 @@ function open_film_on_tv(tile) {
         MediaPause: () => video.pause(),
         MediaRewind: seeker.move(-60),
         MediaFastForward: seeker.move(60),
+        ColorF0Red: seeker.move(-60),
+        ColorF1Green: seeker.move(60),
+        ColorF2Yellow: open_other(-1),
+        ColorF3Blue: open_other(1),
     }, () => {
         video.pause();
         player.querySelector('source').remove();
@@ -246,14 +266,22 @@ function has_vlc() {
     return navigator.userAgent.includes('Android') || document.documentElement.classList.contains('mouse');
 }
 
+// A Hisense TV plays at 2x whatever is asked above 1x
+function tv_speeds() {
+    return document.documentElement.classList.contains('hisense') ? [1, 2] : TV_SPEEDS;
+}
+
 function film_bar(link) {
+    const colors = { red: '-1 min', limegreen: '+1 min', gold: '⏮', dodgerblue: '⏭' };
+    const has_colors = 'VK_RED' in window; // a TV with these buttons on its remote
     return {
         title: el('span', { innerText: link }),
         speed: el('input', { type: 'button', title: 'speed' }),
         subtitles: el('input', { type: 'button', title: 'subtitles' }),
         time: el('span'),
         progress: el('progress'),
-        keys: el('span', { innerText: '◀ ▶ 10 s   ▲ 💬   ▼ ⏩   OK ⏯' + (has_vlc() ? '   hold OK: VLC' : '') }),
+        keys: el('span', { innerText: '◀ ▶ 10 s   ▲ 💬   ▼ ⏩   OK ⏯' + (has_vlc() ? '   hold OK: VLC' : '') },
+            Object.keys(has_colors ? colors : {}).map((color) => el('b', { innerText: colors[color], style: 'border-color: ' + color }))),
     };
 }
 

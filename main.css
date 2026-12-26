@@ -400,6 +400,12 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
 .tv .tv_bar span:last-child {
     grid-column: 3 / 5; /* the keys */
 }
+.tv .tv_bar b { /* a colored button of the remote */
+    margin-left: .8rem;
+    border-left: .7rem solid;
+    padding-left: .3rem;
+    font-weight: normal;
+}
 .tv .player.idle:not(.awake) .tv_bar {
     opacity: 0;
 }

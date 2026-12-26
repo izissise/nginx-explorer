@@ -142,9 +142,25 @@ function remote_tests() {
                 const holds = [0, 400, TV_HOLD_MS + 100, TV_HOLD_MS + 150].map((timeStamp, i) => { remote_keys.Enter({ repeat: i > 0, timeStamp }); return vlc.length; });
                 assert.deepEqual([...holds, ...vlc], navigator.userAgent.includes('Android') ? [0, 0, 1, 1, 'b.mkv'] : [0, 0, 0, 0], 'OK held: VLC, where there is one');
                 assert.ok(navigator.userAgent.includes('Android') == is_paused);
-                press('Escape');
-                assert.notOk(screen());
+                document.documentElement.classList.add('hisense');
+                assert.deepEqual([1, 2].map(() => { press('ArrowDown'); return screen().querySelector('video').playbackRate; }), [2, 1], 'only the speeds this TV has');
+                document.documentElement.classList.remove('hisense');
+                press('Unidentified', { keyCode: 461 });
+                assert.notOk(screen(), 'the Back of a TV that does not name it');
                 assert.equal(at(), 'b.mkv', 'back on its tile');
+
+                const film = () => screen().dataset.film;
+                press('Enter');
+                press('Unidentified', { keyCode: 406 });
+                assert.equal(film(), 'b.mkv', 'blue: the next film, but there is none');
+                press('Unidentified', { keyCode: 405 });
+                assert.deepEqual([film(), dom('.screen').length], ['a.mkv', 1], 'yellow: the one before');
+                press('ColorF3Blue', { repeat: true });
+                assert.equal(film(), 'a.mkv');
+                press('Unidentified', { keyCode: 406 });
+                assert.equal(film(), 'b.mkv');
+                press('Escape');
+                assert.equal(at(), 'b.mkv', 'on the tile of the last film seen');
 
                 press('Enter');
                 screen().querySelector('video').dispatchEvent(new Event('ended'));
