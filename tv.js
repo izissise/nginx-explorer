@@ -577,7 +577,7 @@ function setup_cursor_remote() {
             press_arrow(arrow_of_move(event, innerWidth, innerHeight), event.timeStamp);
         },
         scroll(event) {
-            if (event.target != document) { return; }
+            if (event.target != document || !html.classList.contains('cursor')) { return; } // the page itself scrolls to a tile
             press_arrow(arrow_towards(html.scrollLeft - innerWidth, html.scrollTop - innerHeight), event.timeStamp);
             scroll_to_middle();
         },

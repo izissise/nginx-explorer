@@ -59,6 +59,20 @@ function remote_tests() {
             assert.deepEqual([arrow_towards(120, 0), arrow_towards(0, -120), arrow_towards(0, 0.4)], ['ArrowRight', 'ArrowUp', undefined]); // scrolled
         });
 
+        QUnit[typeof window == 'undefined' ? 'skip' : 'test']('setup_cursor_remote: scrolling is an arrow once there is a cursor', function(assert) { // in a browser
+            const real = press, html = document.documentElement, listeners = {}, pressed = [];
+            document.addEventListener = (type, listener) => { listeners[type] = listener; };
+            press = (key) => pressed.push(key);
+            try {
+                setup_cursor_remote();
+                listeners.scroll({ target: document, timeStamp: 0 });
+                assert.equal(pressed.length, 0, 'the page scrolled to a tile');
+                html.classList.add('cursor');
+                listeners.scroll({ target: document, timeStamp: 1000 });
+                assert.equal(pressed.join(), 'ArrowLeft');
+            } finally { delete document.addEventListener; press = real; html.classList.remove('cursor'); }
+        });
+
         QUnit.test('seeker_of: presses add up, the film moves once', async function(assert) {
             const moves = [];
             const video = { duration: 100, at: 50, get currentTime() { return this.at; }, set currentTime(at) { moves.push(this.at = at); } };
