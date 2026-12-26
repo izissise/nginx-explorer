@@ -315,6 +315,17 @@ function remote_tests() {
                 press('Escape');
                 assert.equal(at(), 'b.mkv', 'on the tile of the last film seen');
 
+                const vlc_button = () => screen().querySelector('[title="play in VLC"]');
+                press('Enter');
+                assert.notOk(vlc_button(), 'a remote holds OK');
+                press('Escape');
+                document.documentElement.classList.add('mouse');
+                press('Enter');
+                vlc_button().click();
+                assert.deepEqual([vlc.pop(), is_paused], ['b.mkv', true], 'the VLC button, for a mouse');
+                press('Escape');
+                document.documentElement.classList.remove('mouse');
+
                 press('Enter');
                 screen().querySelector('video').dispatchEvent(new Event('ended'));
                 assert.equal(at(), 'other.srt', 'the end of the film: on the next one');
@@ -328,6 +339,7 @@ function remote_tests() {
                 assert.equal(at(), 'photo 1.png', 'on the tile of the last image seen');
             } finally {
                 Object.assign(window, real);
+                document.documentElement.classList.remove('mouse');
                 document.removeEventListener('keydown', on_remote_key);
                 document.removeEventListener('click', on_tile_click);
                 if (screen()) { screen().remove(); }

@@ -376,6 +376,9 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     background: rgba(0, 0, 0, .75); /* a TV does not draw gradients over a film */
     transition: opacity .3s;
 }
+.tv.mouse .tv_bar {
+    grid-template-columns: auto 1fr auto auto auto; /* one more, for VLC */
+}
 .tv .tv_bar span:first-child {
     grid-column: 1 / 3; /* the title */
     font-size: 1.2rem;
@@ -388,11 +391,11 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     width: 100%;
 }
 .tv .tv_bar span:last-of-type {
-    grid-column: 3 / 5; /* the keys */
+    grid-column: 3 / -1; /* the keys */
     white-space: pre;
 }
 .tv .tv_bar i { /* about the loading */
-    grid-column: 1 / 5;
+    grid-column: 1 / -1;
 }
 .tv .tv_bar i:empty {
     display: none;

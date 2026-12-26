@@ -265,6 +265,7 @@ function open_film_on_tv(tile) {
     video.addEventListener('click', play_or_pause);
     bar.speed.addEventListener('click', next_speed);
     bar.subtitles.addEventListener('click', () => film.next(1));
+    if (bar.vlc) { bar.vlc.addEventListener('click', to_vlc); }
     bar.progress.addEventListener('click', ({ offsetX }) => { video.currentTime = offsetX / bar.progress.offsetWidth * video.duration; });
 
     let tile_after = tile;
@@ -313,9 +314,13 @@ function open_film_on_tv(tile) {
     draw();
 }
 
+function is_pointed() {
+    return document.documentElement.classList.contains('mouse');
+}
+
 // Android TVs may have it, and computers. The other TVs do not
 function has_vlc() {
-    return navigator.userAgent.includes('Android') || document.documentElement.classList.contains('mouse');
+    return navigator.userAgent.includes('Android') || is_pointed() && !is_tv(navigator, true);
 }
 
 // shortcut: a Hisense TV plays files at 2x whatever is asked above 1x; it has all speeds with MediaSource, for films rewritten as fragmented mp4
@@ -330,6 +335,7 @@ function film_bar(link) {
         title: el('span', { innerText: link }),
         speed: el('input', { type: 'button', title: 'speed' }),
         subtitles: el('input', { type: 'button', title: 'subtitles' }),
+        ...(is_pointed() && has_vlc() ? { vlc: el('input', { type: 'button', value: 'VLC', title: 'play in VLC' }) } : {}),
         time: el('span'),
         progress: el('progress'),
         keys: el('span', { innerText: '◀ ▶ 10 s   ▲ 💬   ▼ ⏩   OK ⏯' + (has_vlc() ? '   hold OK: VLC' : '') + (has_colors ? '' : '   0 ⏹') },
