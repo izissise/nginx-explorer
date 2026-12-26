@@ -162,6 +162,21 @@ function remote_tests() {
             assert.equal(run(4)[0], 'plays');
         });
 
+        QUnit.test('tile_film: stops on an image', function(assert) {
+            const real = el;
+            const stops_at = (...ends) => {
+                const film = { currentTime: 0, seekable: { length: ends.length, end: () => ends[0] }, play: () => Promise.resolve(), pause() { this.is_paused = true; } };
+                let shown;
+                el = (tag, props) => Object.assign(film, props);
+                try { tile_film('a.mkv', { before: (video) => { shown = video; } }); } finally { el = real; }
+                film.onloadedmetadata();
+                for (; !film.is_paused && film.currentTime < 99; film.currentTime++) { film.ontimeupdate(); }
+                return shown == film && film.currentTime - 1;
+            };
+            assert.equal(stops_at(200), 21, 'a tenth of the film');
+            assert.equal(stops_at(), 4, 'the TV cannot jump in it: near its start');
+        });
+
         QUnit.test('install_on_tv: with the other apps', function(assert) {
             const files = { 'websdk/Appinfo.json': JSON.stringify({ AppInfo: [{ Id: 'other' }, { Id: 'nginx-explorer', URL: 'old' }], more: 1 }) };
             let is_allowed = true;
