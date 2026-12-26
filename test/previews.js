@@ -158,6 +158,8 @@ function previews_tests() {
             COLORS.forEach((color, i) => { context.fillStyle = color; context.fillRect(i % 3, i / 3 | 0, 1, 1); });
             const copy = webgl_copy(Object.assign(source, { videoWidth: 3, videoHeight: 2 }));
             assert.deepEqual([...copy.getContext('2d').getImageData(0, 0, 3, 2).data], [...context.getImageData(0, 0, 3, 2).data]);
+            const wide = webgl_copy(Object.assign(source, { videoWidth: 5, videoHeight: 4 }));
+            assert.deepEqual([wide.width, wide.height], [3, 2], 'only the picture of a film that says it is larger');
         });
         QUnit.test('cannot be played', (assert) => with_film({ on_src: 'error' }, async (log) => {
             await assert.rejects(film_frame('a.mkv'), /cannot be played/);

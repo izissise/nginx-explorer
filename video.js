@@ -543,8 +543,8 @@ function draw_picture(canvas, video, picture) {
     }
 }
 
-function canvas_of(width, height, pixels) {
-    const canvas = el('canvas', { width, height });
+function canvas_of(width, height, pixels, shown_width = width, shown_height = height) {
+    const canvas = el('canvas', { width: shown_width, height: shown_height });
     canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer), width), 0, 0);
     return canvas;
 }
@@ -761,7 +761,9 @@ function webgl_copy(video) {
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     const context = gl.getExtension('WEBGL_lose_context');
     if (context) { context.loseContext(); } // a page may only have a few
-    return canvas_of(width, height, pixels);
+    // a DVD says it is wider than its picture: nothing was read there
+    const is_read = (x, y) => pixels[(y * width + x) * 4 + 3] > 0, all = (length) => [...Array(length).keys()];
+    return canvas_of(width, height, pixels, all(width).filter((x) => is_read(x, 0)).length, all(height).filter((y) => is_read(0, y)).length);
 }
 
 // <format>_frame(read) gives a film of one frame. Made of the index and one key frame of the film, all the server has to send.
