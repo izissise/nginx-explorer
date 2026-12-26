@@ -437,7 +437,7 @@ function subtitles_tests() {
         const player_with = () => {
             const video = fake_video(), names = [], pictures = [];
             const subtitles = subtitle_choice(video, (picture) => pictures.push(picture), (name) => names.push(name));
-            return { video, names, pictures, subtitles, press: () => { subtitles.next(); return showing(video); } };
+            return { video, names, pictures, subtitles, press: () => { subtitles.next(1); return showing(video); } };
         };
         QUnit.test('no subtitles at all', function(assert) {
             const { names, press } = player_with();

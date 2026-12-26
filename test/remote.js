@@ -80,56 +80,125 @@ function remote_tests() {
             assert.equal(seeker.time(), 0);
         });
 
-        QUnit.test('reserve_of: loads more once the film stopped twice', async function(assert) {
-            const listeners = {}, send = (type, timeStamp) => listeners[type].forEach((listener) => listener({ timeStamp }));
-            let loaded = 12, plays = 0;
+        QUnit.test('loading_plan', function(assert) {
+            const plan = (more) => loading_plan({ ahead: 0, left: 101, room: Infinity, speed: 1, rate: 1, ...more });
+            assert.deepEqual(plan({ speed: 10 }), { is_enough: true, wait: 0, lasts: Infinity }, 'a normal film');
+            assert.deepEqual(plan({ speed: .5 }), { is_enough: false, wait: 100, lasts: Infinity }, 'half of it has to be there first');
+            assert.deepEqual(plan({ speed: .5, ahead: 30 }), { is_enough: false, wait: 40, lasts: Infinity });
+            assert.ok(plan({ speed: .5, ahead: 50 }).is_enough);
+            assert.deepEqual(plan({ speed: .5, room: 12 }), { is_enough: false, wait: 24, lasts: 24 }, 'more than the browser keeps');
+            assert.ok(plan({ speed: 1.5, rate: 2 }).wait > 0, 'too slow for 2x only');
+            assert.equal(plan({ speed: 0 }).wait, Infinity);
+            assert.ok(plan({ speed: 0, ahead: 100.5 }).is_enough, 'all is there');
+        });
+
+        // a film of 1 MB per second, opened on a network that gives `speed` seconds of it per second to a browser that keeps `room`
+        const on_network = ({ speed, room = Infinity, duration = 1000 }) => {
+            const listeners = {}, start = performance.now() / 1000;
             const video = {
-                currentTime: 10, paused: false, buffered: { length: 2, end: (i) => [5, loaded][i] },
-                addEventListener: (type, listener) => { (listeners[type] = listeners[type] || []).push(listener); },
+                currentTime: 0, duration, playbackRate: 1, seeking: false, paused: true, loaded: 0, networkState: 2,
+                get played() { return { length: this.currentTime > 0 ? 1 : 0 }; },
+                buffered: { length: 2, start: () => 0, end: (i) => [-1, video.loaded][i] },
+                addEventListener: (type, listener) => { listeners[type] = listener; },
                 pause() { this.paused = true; },
             };
-            const play = () => { plays++; video.paused = false; send('play'); };
-            const check_ms = TV_RESERVE_CHECK_MS;
-            TV_RESERVE_CHECK_MS = 30;
+            const loader = film_loader(video, duration * 1e6, () => { video.paused = false; listeners.play(); });
+            let time = 0;
+            const run = (seconds) => {
+                for (const end = time + seconds; time < end; time++) {
+                    video.loaded = Math.min(video.loaded + speed, video.currentTime + room, duration);
+                    if (!video.paused) { video.currentTime = Math.min(video.currentTime + 1, video.loaded); }
+                    if (!video.paused && video.currentTime == video.loaded) { listeners.waiting(); }
+                    loader.check(start + time + 1);
+                }
+                return [video.paused ? 'waits' : 'plays', loader.note()];
+            };
+            loader.fill(start);
+            return { video, loader, run, network: (now) => { speed = now; } };
+        };
+        QUnit.test('film_loader: a normal film starts at once', function(assert) {
+            const { run } = on_network({ speed: 5, room: 40 });
+            for (let i = 0; i < 90; i++) { assert.deepEqual(run(1), [i ? 'plays' : 'waits', ''], 'and there is nothing to say'); }
+        });
+        QUnit.test('film_loader: waits for no stop until the end', function(assert) {
+            const { run, video } = on_network({ speed: .8, duration: 100 });
+            assert.deepEqual(run(3), ['waits', ''], 'not known yet');
+            const [state, note] = run(4);
+            assert.equal(state, 'waits');
+            assert.ok(/^plays in 0:[2-3][0-9], without a stop/.test(note), note);
+            for (let i = 0; i < 200 && video.currentTime < 98; i++) { if (video.currentTime) { assert.equal(run(1)[0], 'plays'); } else { run(1); } }
+            assert.ok(video.currentTime >= 98, 'and there is none');
+        });
+        QUnit.test('film_loader: more than the browser keeps', function(assert) {
+            const { run, video } = on_network({ speed: .5, room: 12 });
             try {
-                const reserve = reserve_of(video, play), stop_at = (time) => { send('waiting', time); return reserve.is_filling(); };
-                assert.notOk(stop_at(0), 'once can happen');
-                assert.notOk(stop_at(TV_RUNS_DRY_MS + 1), 'much later');
-                assert.ok(stop_at(TV_RUNS_DRY_MS + 5000));
-                assert.ok(video.paused);
-                const loading = setInterval(() => { loaded += 3; }, 10);
-                await wait(120);
-                assert.ok(reserve.is_filling(), 'as long as it loads');
-                clearInterval(loading);
-                await wait(90);
-                assert.deepEqual([reserve.is_filling(), plays], [false, 1], 'the browser has no room for more');
-                stop_at(TV_RUNS_DRY_MS + 9000);
-                play();
-                assert.notOk(reserve.is_filling(), 'OK does not wait');
-                await wait(90);
-                assert.equal(plays, 2);
-                video.currentTime = 100;
-                send('seeked');
-                assert.notOk(stop_at(TV_RUNS_DRY_MS + 9500), 'a film that only starts, or moved');
-            } finally { TV_RESERVE_CHECK_MS = check_ms; }
+                run(20);
+                assert.equal(Number(localStorage.getItem(LOAD_ROOM_KEY) || 0), 0, 'not known yet');
+                let [state, note] = run(12);
+                assert.equal(state, 'plays', 'nothing more came');
+                assert.ok(/^plays for 0:[23][0-9]: the film needs 8 Mbit.s, the network gives [2-4]$/.test(note), note);
+                assert.equal(Number(localStorage.getItem(LOAD_ROOM_KEY)), 12e6);
+                [state, note] = run(10);
+                assert.ok(/^stops in 0:[01][0-9] to load more$/.test(note), note);
+                [state, note] = run(20);
+                assert.deepEqual([state, video.currentTime > 15], ['waits', true]);
+                assert.ok(/^plays in 0:[0-3][0-9], for 0:[23][0-9]: /.test(note), 'knows what the browser keeps: ' + note);
+            } finally { localStorage.removeItem(LOAD_ROOM_KEY); }
+        });
+        QUnit.test('film_loader: follows the network, and OK', function(assert) {
+            const { run, network, loader } = on_network({ speed: .5 });
+            assert.equal(run(10)[0], 'waits');
+            network(5);
+            assert.deepEqual(run(10), ['plays', ''], 'faster now');
+            network(0);
+            assert.equal(run(80)[0], 'waits', 'nothing comes any more');
+            assert.equal(loader.note(), 'waits for the network');
+            loader.cancel();
+            assert.equal(run(30)[0], 'waits', 'paused by the user: does not start by itself');
+        });
+        QUnit.test('film_loader: a browser that loads nothing before', function(assert) {
+            const { run } = on_network({ speed: 0, duration: NaN });
+            assert.equal(run(4)[0], 'waits');
+            assert.equal(run(4)[0], 'plays');
+        });
+
+        QUnit.test('install_on_tv: with the other apps', function(assert) {
+            const files = { 'websdk/Appinfo.json': JSON.stringify({ AppInfo: [{ Id: 'other' }, { Id: 'nginx-explorer', URL: 'old' }], more: 1 }) };
+            let is_allowed = true;
+            globalThis.HiUtils_createRequest = (what, { path, writedata }) => {
+                if (what == 'fileWrite') { files[path] = writedata; return { ret: true }; }
+                return { ret: is_allowed, msg: is_allowed ? files[path] : '' };
+            };
+            try {
+                assert.ok(install_on_tv('https://films.example'));
+                const { AppInfo, more } = JSON.parse(files['websdk/Appinfo.json']);
+                assert.deepEqual([more, ...AppInfo.map(({ Id, URL }) => Id + ' ' + URL)], [1, 'other undefined', 'nginx-explorer https://films.example/']);
+                is_allowed = false;
+                const before = files['websdk/Appinfo.json'];
+                assert.notOk(install_on_tv('https://films.example'));
+                assert.equal(files['websdk/Appinfo.json'], before, 'not read, so not written');
+            } finally { delete globalThis.HiUtils_createRequest; }
         });
 
         QUnit.test('format_time', function(assert) {
             assert.equal(format_time(0), '00:00:00');
             assert.equal(format_time(3725.9), '01:02:05');
+            assert.deepEqual([5, 65, 725, 3725].map(short_time), ['0:05', '1:05', '12:05', '01:02:05']);
         });
 
         // in a browser: a listing of 2 columns, moved with keys
         QUnit[document.body ? 'test' : 'skip']('a listing and its player', async function(assert) {
             const LINKS = ['a.mkv', 'a.fr.srt', 'b.mkv', 'other.srt', 'photo 1.png', 'photo 2.png', 'dir/'];
             const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
-            const rows = LINKS.map((link) => el('tr', { style: 'display: block; height: 20px' }, [format_name(link, link)]));
+            const rows = LINKS.map((link) => el('tr', { style: 'display: block; height: 20px' }, [format_name(link, link), format_size(1000)]));
             const list = table(['Filename'], rows);
             dom('#qunit-fixture')[0].append(el('style', { innerText: '.hide { display: none !important }' }), list);
             dom('#ftbody')[0].style = 'display: grid; grid-template-columns: 100px 100px';
-            const real = { film_player, open_film, play_in_vlc }, vlc = [];
+            const real = { film_player, open_film, play_in_vlc, film_loader }, vlc = [];
+            film_loader = (video, size, play) => ({ ...real.film_loader(video, size, play), fill: play });
             play_in_vlc = (link) => { vlc.push(link); };
-            let is_paused = true, subtitle_clicks = 0;
+            let is_paused = true;
+            const subtitle_steps = [];
             film_player = (link) => {
                 const player = real.film_player(link), video = player.querySelector('video');
                 Object.defineProperty(video, 'paused', { get: () => is_paused });
@@ -138,7 +207,7 @@ function remote_tests() {
                 player.querySelector('source').src = PIXEL;
                 return player;
             };
-            open_film = () => ({ next: () => { subtitle_clicks++; } });
+            open_film = () => ({ next: (step) => { subtitle_steps.push(step); } });
             const press = (key, more) => {
                 const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more });
                 document.activeElement.dispatchEvent(event);
@@ -170,7 +239,7 @@ function remote_tests() {
                 press('Enter');
                 assert.ok(is_paused);
                 press('ArrowUp'); press('ArrowUp', { repeat: true });
-                assert.equal(subtitle_clicks, 1);
+                assert.deepEqual(subtitle_steps, [1]);
                 const speeds = TV_SPEEDS.map(() => { press('ArrowDown'); return screen().querySelector('video').playbackRate; });
                 assert.deepEqual(speeds, [1.25, 1.5, 2, 1]);
                 const holds = [0, 400, TV_HOLD_MS + 100, TV_HOLD_MS + 150].map((timeStamp, i) => { remote_keys.Enter({ repeat: i > 0, timeStamp }); return vlc.length; });
@@ -179,9 +248,8 @@ function remote_tests() {
                 document.documentElement.classList.add('hisense');
                 assert.deepEqual([1, 2].map(() => { press('ArrowDown'); return screen().querySelector('video').playbackRate; }), [2, 1], 'only the speeds this TV has');
                 document.documentElement.classList.remove('hisense');
-                const subtitles_before = subtitle_clicks;
                 press('ColorF1Green'); press('Subtitle');
-                assert.equal(subtitle_clicks, subtitles_before + 2, 'other buttons for the same thing');
+                assert.deepEqual(subtitle_steps, [1, -1, 1], 'green: the one before');
                 for (const key of ['0', 'ColorF0Red']) {
                     let place = 50;
                     Object.defineProperty(screen().querySelector('video'), 'currentTime', { configurable: true, get: () => place, set: (at) => { place = at; } });

@@ -8,7 +8,7 @@ var SUBTITLES_INSIDE = {
     mp4: mp4_subtitles, m4v: mp4_subtitles, mov: mp4_subtitles,
 };
 
-// on_choice gets the name of the subtitles, next() of what it returns chooses others
+// on_choice gets the name of the subtitles, next(1) and next(-1) of what it returns choose others
 function open_film(player, on_choice) {
     if (player.dataset.opened) { return; }
     player.dataset.opened = 'yes';
@@ -60,7 +60,7 @@ function vlc_link({ href, host, pathname, protocol }, { userAgent }) {
         : 'data:audio/x-mpegurl,' + encodeURIComponent(`#EXTM3U\n${href}\n`); // a playlist, a computer opens it with VLC
 }
 
-// next() goes through the subtitles read here (.srt files, then inside the film), then the
+// next(1) goes through the subtitles read here (.srt files, then inside the film), then the
 // ones only the browser may be able to show (it lists them on some TVs), then none.
 function subtitle_choice(video, show_picture, on_choice = () => {}) {
     const read_here = new Map(); // text track -> loads its lines around the current time
@@ -107,9 +107,9 @@ function subtitle_choice(video, show_picture, on_choice = () => {}) {
     show();
 
     return {
-        next() {
+        next(step) {
             const all = [...choices(), null];
-            chosen = all[(all.indexOf(chosen) + 1) % all.length];
+            chosen = all[(all.indexOf(chosen) + step + all.length) % all.length];
             show();
         },
         add_file(label, lines) { // lines: a promise
@@ -645,6 +645,7 @@ var FRAME_INSIDE = {
 // Asks the server as little as possible: once per film, only the ones on screen, one at a time, none while a film is open
 function setup_previews(rows, uitype) {
     if (uitype == 'default') { return; }
+    const has_pixels = typeof Hisense == 'undefined'; // these TVs give them to no page, see setup_tile_film()
     const on_screen = new Set();
     let is_working = false;
     const work = async () => {
@@ -673,7 +674,7 @@ function setup_previews(rows, uitype) {
         icon.classList.add('preview');
         if (kept) { icon.src = kept; continue; }
         films.set(icon, { icon, link, key });
-        observer.observe(icon);
+        if (has_pixels) { observer.observe(icon); }
     }
 }
 

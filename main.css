@@ -271,7 +271,7 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
 .tv input {
     font-size: 1rem;
 }
-.tv #menu input:not([title=login]):not([title=logout]):not([title='TV mode']), .tv #username, .tv #status,
+.tv #menu input:not([title=login]):not([title=logout]):not([title='TV mode']):not([title^=install]), .tv #username, .tv #status,
 .tv thead, .tv td:not(:first-child), .tv input[title='play in VLC'] {
     display: none;
 }
@@ -353,9 +353,12 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     object-fit: contain;
     background: #000;
 }
-.tv .posters .fileicon[src^='data:image/jpeg'] {
+.tv .posters .fileicon[src^='data:image/jpeg'], .tv .posters video.fileicon {
     padding: 0;
     object-fit: cover;
+}
+.tv video.fileicon + .fileicon {
+    display: none;
 }
 .tv .screen {
     position: fixed;
@@ -397,9 +400,15 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
 .tv .tv_bar progress {
     width: 100%;
 }
-.tv .tv_bar span:last-child {
+.tv .tv_bar span:last-of-type {
     grid-column: 3 / 5; /* the keys */
     white-space: pre;
+}
+.tv .tv_bar i { /* about the loading */
+    grid-column: 1 / 5;
+}
+.tv .tv_bar i:empty {
+    display: none;
 }
 .tv .tv_bar b { /* a colored button of the remote */
     margin-left: .8rem;

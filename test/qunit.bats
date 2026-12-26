@@ -60,7 +60,7 @@ class Node {
 }
 const page = {
     QUnit, File, Blob, Response, MessageChannel, TextEncoder, TextDecoder, CompressionStream, DecompressionStream,
-    setTimeout, clearTimeout, setInterval, clearInterval, URL,
+    setTimeout, clearTimeout, setInterval, clearInterval, performance, URL,
     localStorage: Object.create({ getItem(k) { return this[k] ?? null; }, setItem(k, v) { this[k] = v; }, removeItem(k) { delete this[k]; } }),
     console: { log() {}, error() {}, warn() {}, info() {} },
     document: { location: { pathname: '/' }, createElement: (tag) => new Node(tag), createTextNode: (t) => ({ innerText: t }), addEventListener() {} },

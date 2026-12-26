@@ -8,8 +8,6 @@ var TV_SPEEDS = [1, 1.25, 1.5, 2];
 var TV_BAR_VISIBLE_MS = 3000;
 var TV_HOLD_MS = 1000;
 var TV_SEEK_AFTER_MS = 400;
-var TV_RUNS_DRY_MS = 60000; // two stops within that: the network is too slow for the film
-var TV_RESERVE_CHECK_MS = 5000; // a TV loads in bursts
 
 function is_tv({ userAgent, maxTouchPoints }, has_mouse) {
     if (userAgent.includes('TV')) { return true; }
@@ -31,7 +29,11 @@ function setup_tv() {
 
     const { pathname } = document.location;
     document.documentElement.classList.add('tv');
-    document.documentElement.classList.toggle('hisense', 'Hisense' in window);
+    if ('Hisense' in window) {
+        document.documentElement.classList.add('hisense');
+        setup_install();
+        setup_tile_film();
+    }
     document.body.prepend(el('nav', {}, path_links(pathname)));
     dom('#ftbody').forEach((list) => list.classList.toggle('posters', dom('.preview').length > 0));
     hide_subtitle_files([...dom('#ftbody tr')]);
@@ -87,7 +89,8 @@ var BUTTONS = {
     rewind_fast: ['MediaRewind'],
     forward_fast: ['MediaFastForward'],
     restart: ['ColorF0Red', '0'],
-    subtitles: ['ArrowUp', 'ColorF1Green', 'Subtitle'],
+    next_subtitles: ['ArrowUp', 'Subtitle'],
+    previous_subtitles: ['ColorF1Green'],
     speed: ['ArrowDown'],
     previous_film: ['ColorF2Yellow', 'MediaTrackPrevious', 'ChannelDown', 'PageDown'],
     next_film: ['ColorF3Blue', 'MediaTrackNext', 'ChannelUp', 'PageUp'],
@@ -235,15 +238,15 @@ function open_film_on_tv(tile) {
     const { link } = tile.dataset;
     const player = film_player(link), video = player.querySelector('video');
     const bar = film_bar(link);
-    const draw = () => draw_film_bar(bar, video, seeker.time(), reserve.is_filling());
+    const draw = () => draw_film_bar(bar, video, seeker.time(), loader);
     const seeker = seeker_of(video, draw);
 
     const play = () => video.play().catch(log_failure(link));
-    const reserve = reserve_of(video, play);
-    const play_or_pause = () => { if (video.paused) { play(); } else { video.pause(); } };
-    const next_subtitles = () => film.next();
+    const loader = film_loader(video, tile.closest('tr').cells[1].dataset.sort, play);
+    const pause = () => { loader.cancel(); video.pause(); };
+    const play_or_pause = () => { if (video.paused) { play(); } else { pause(); } };
     const next_speed = () => { const speeds = tv_speeds(); video.playbackRate = speeds[(speeds.indexOf(video.playbackRate) + 1) % speeds.length]; };
-    const to_vlc = () => { if (has_vlc()) { video.pause(); play_in_vlc(link); } };
+    const to_vlc = () => { if (has_vlc()) { pause(); play_in_vlc(link); } };
     const restart = () => { video.currentTime = 0; play(); };
     const once = (action) => ({ repeat }) => { if (!repeat) { action(); } }; // not again while the key is held
 
@@ -257,7 +260,7 @@ function open_film_on_tv(tile) {
     // on a computer, the mouse
     video.addEventListener('click', play_or_pause);
     bar.speed.addEventListener('click', next_speed);
-    bar.subtitles.addEventListener('click', next_subtitles);
+    bar.subtitles.addEventListener('click', () => film.next(1));
     bar.progress.addEventListener('click', ({ offsetX }) => { video.currentTime = offsetX / bar.progress.offsetWidth * video.duration; });
 
     let tile_after = tile;
@@ -271,18 +274,20 @@ function open_film_on_tv(tile) {
         ok: press_or_hold(play_or_pause, to_vlc),
         play_or_pause: once(play_or_pause),
         play,
-        pause: () => video.pause(),
+        pause,
         stop: () => close(),
         rewind: seeker.move(-10),
         forward: seeker.move(10),
         rewind_fast: seeker.move(-60),
         forward_fast: seeker.move(60),
         restart: once(restart),
-        subtitles: once(next_subtitles),
+        next_subtitles: once(() => film.next(1)),
+        previous_subtitles: once(() => film.next(-1)),
         speed: once(next_speed),
         previous_film: open_other(-1),
         next_film: open_other(1),
     }), () => {
+        clearInterval(timer);
         video.pause();
         player.querySelector('source').remove();
         video.load(); // without a source: stops the download and frees the decoder, a TV may have only one
@@ -299,7 +304,9 @@ function open_film_on_tv(tile) {
     });
 
     const film = open_film(player, (name) => { bar.subtitles.value = '💬 ' + name; });
-    play();
+    const timer = setInterval(() => { loader.check(); draw(); }, LOAD_CHECK_MS);
+    video.preload = 'auto';
+    if (FILM_EXTENSIONS.includes(file_ext(link))) { loader.fill(); } else { play(); }
     draw();
 }
 
@@ -314,7 +321,7 @@ function tv_speeds() {
 }
 
 function film_bar(link) {
-    const colors = { red: 'start', limegreen: '💬', gold: '⏮', dodgerblue: '⏭' };
+    const colors = { red: '⏹', limegreen: '‹ 💬', gold: '⏮', dodgerblue: '⏭' };
     const has_colors = 'VK_RED' in window; // a TV with these buttons on its remote
     return {
         title: el('span', { innerText: link }),
@@ -322,19 +329,21 @@ function film_bar(link) {
         subtitles: el('input', { type: 'button', title: 'subtitles' }),
         time: el('span'),
         progress: el('progress'),
-        keys: el('span', { innerText: '◀ ▶ 10 s   ▲ 💬   ▼ ⏩   OK ⏯' + (has_vlc() ? '   hold OK: VLC' : '') + (has_colors ? '' : '   0: start') },
+        keys: el('span', { innerText: '◀ ▶ 10 s   ▲ 💬   ▼ ⏩   OK ⏯' + (has_vlc() ? '   hold OK: VLC' : '') + (has_colors ? '' : '   0 ⏹') },
             Object.keys(has_colors ? colors : {}).map((color) => el('b', { innerText: colors[color], style: 'border-color: ' + color }))),
+        note: el('i'),
     };
 }
 
-function draw_film_bar({ time, progress, speed }, video, at, is_filling) {
+function draw_film_bar({ time, progress, speed, note }, video, at, loader) {
     const duration = Number.isFinite(video.duration) ? video.duration : 0; // not known at first
-    const is_waiting = is_filling || !video.paused && video.readyState < 3; // HAVE_FUTURE_DATA
+    const is_waiting = loader.is_filling() || !video.paused && video.readyState < 3; // HAVE_FUTURE_DATA
     const state = is_waiting ? '⏳' : video.paused ? '⏸' : '▶';
     time.innerText = '{0} {1} / {2}'.format(state, format_time(at), format_time(duration));
     progress.max = duration || 1;
     progress.value = at;
     speed.value = '⏩ {0}x'.format(video.playbackRate);
+    note.innerText = loader.note();
     const is_music = !video.videoWidth;
     video.parentNode.classList.toggle('awake', video.paused || is_music || video.error); // the bar stays
 }
@@ -364,43 +373,6 @@ function press_or_hold(press, hold) {
     };
 }
 
-// When the network is too slow for a film, the browser stops, goes on as soon as it can and stops again, every few seconds.
-// Here it waits until the browser cannot load more: 12 seconds of a 4K film on a Hisense TV, then it lasts longer.
-function reserve_of(video, play) {
-    let ran_dry_at = -Infinity, from = 0, timer;
-    const loaded_until = () => {
-        const { buffered, currentTime } = video;
-        for (let i = 0; i < buffered.length; i++) {
-            if (currentTime <= buffered.end(i)) { return buffered.end(i); }
-        }
-        return 0;
-    };
-    const stop = () => {
-        clearInterval(timer);
-        timer = undefined;
-    };
-    const fill = () => {
-        let last = -1;
-        timer = setInterval(() => {
-            const now = loaded_until();
-            if (now > last) { last = now; return; }
-            stop();
-            play();
-        }, TV_RESERVE_CHECK_MS);
-        video.pause();
-    };
-    video.addEventListener('seeked', () => { from = video.currentTime; });
-    video.addEventListener('waiting', ({ timeStamp }) => {
-        if (video.seeking || video.currentTime - from < 2) { return; } // only starts
-        const is_again = timeStamp - ran_dry_at < TV_RUNS_DRY_MS;
-        ran_dry_at = timeStamp;
-        if (is_again) { fill(); }
-    });
-    video.addEventListener('play', stop); // OK was pressed
-    video.addEventListener('emptied', stop); // the film is closed
-    return { is_filling: () => timer !== undefined };
-}
-
 // Each time the film moves, the server has to send another part of it. So presses only move the time
 // that is shown, 3 times faster when the key is held, and the film goes there after the last one.
 function seeker_of(video, draw) {
@@ -421,6 +393,145 @@ function seeker_of(video, draw) {
 
 function format_time(seconds) {
     return new Date(seconds * 1000).toISOString().slice(11, 19);
+}
+
+function short_time(seconds) {
+    return format_time(seconds).replace(/^00:0?/, '');
+}
+
+/* Films too big for the network
+
+What arrives is measured all the time. When it is not enough to play until the end, the film waits until enough is loaded,
+or all that the browser keeps: about 40 MB on a Hisense TV. */
+
+var LOAD_CHECK_MS = 500;
+var LOAD_WINDOW_SECONDS = 10; // the speed is the one of the last seconds
+var LOAD_FULL_SECONDS = 5; // nothing more for that long: the browser keeps no more
+var LOAD_ROOM_KEY = 'ngxp room'; // localStorage: how many bytes that was
+var LOAD_MARGIN = .9; // the network is not steady
+var FASTEST_NETWORK = 125e6; // bytes per second
+
+// In seconds of film: `ahead` is loaded, `left` is to play, `room` can be kept, `speed` arrive each second and `rate` are played.
+// wait: before it starts, lasts: until it has to stop again
+function loading_plan({ ahead, left, room, speed, rate }) {
+    const lost = Math.max(rate - speed, 0); // each second
+    const needed = (left - 1) * lost / rate;
+    return {
+        is_enough: ahead >= needed,
+        wait: Math.max(Math.min(needed, room) - ahead, 0) / speed,
+        lasts: needed > room ? room / lost : Infinity,
+    };
+}
+
+function film_loader(video, size, play) {
+    const seconds = () => performance.now() / 1000;
+    const opened = seconds();
+    let samples = [], is_filling = false, grew, note = '';
+    const ahead = () => {
+        const { buffered, currentTime } = video;
+        for (let i = 0; i < buffered.length; i++) {
+            if (currentTime <= buffered.end(i)) { return buffered.end(i) - currentTime; }
+        }
+        return 0;
+    };
+    const fill = (now = seconds()) => {
+        is_filling = true;
+        grew = now;
+        video.pause();
+    };
+    const start = (message) => {
+        is_filling = false;
+        note = message;
+        samples = [];
+        play();
+    };
+    const check = (now = seconds()) => {
+        const { currentTime, duration, playbackRate: rate, seeking } = video, left = duration - currentTime;
+        const has = ahead(), until = currentTime + has, bytes = size / duration; // of a second of film
+        if (!duration || seeking) { samples = []; }
+        else if (until * bytes > (now - opened) * FASTEST_NETWORK) { return; } // a Hisense TV first says that all of it is there
+        else if (!samples.length || until > samples[samples.length - 1].until) { samples.push({ now: grew = now, has, until }); }
+        while (samples.length > 2 && now - samples[1].now > LOAD_WINDOW_SECONDS) { samples.shift(); }
+
+        const [first = { now, has, until }] = samples, grown = until - first.until, lasted = grew - first.now;
+        const speed = lasted > 0 ? grown / lasted : 0, is_measured = lasted > LOAD_WINDOW_SECONDS / 2;
+        const mbits = (speed) => Math.round(speed * bytes * 8 / 1e6);
+        if (is_filling) {
+            const is_stuck = now - grew > LOAD_FULL_SECONDS, is_full = is_stuck && has > 2;
+            if (is_full) { keep(LOAD_ROOM_KEY, has * bytes); }
+            const room = Number(localStorage.getItem(LOAD_ROOM_KEY)) / bytes || Infinity;
+            const { is_enough, wait, lasts } = loading_plan({ ahead: has, left, room, speed: speed * LOAD_MARGIN, rate });
+            const is_sure = is_measured || grown - 1 > 2 * lasted * rate || left - has < 1; // -1: a TV counts in whole seconds
+            const how_long = lasts < Infinity ? 'for {0}: the film needs {1} Mbit/s, the network gives {2}'.format(short_time(lasts), mbits(rate), mbits(speed)) : 'without a stop';
+            note = is_stuck ? 'waits for the network' : is_measured ? 'plays in {0}, {1} (OK: now)'.format(short_time(wait), how_long) : '';
+            if (is_enough && is_sure) { start(''); }
+            else if (is_full) { start('plays ' + how_long); }
+            else if (is_stuck && !video.played.length) { start(''); } // some browsers load nothing before
+        } else if (is_measured) {
+            const falls = (first.has - has) / (now - first.now), lasts = has / falls;
+            const is_slow = falls > .15 && video.networkState == 2; // NETWORK_LOADING: the browser did not choose to stop
+            note = is_slow && lasts < left / rate ? 'stops in {0} to load more'.format(short_time(lasts)) : '';
+        }
+    };
+    video.addEventListener('play', () => { is_filling = false; }); // OK was pressed
+    video.addEventListener('waiting', () => { if (!video.seeking && ahead() < 2) { fill(); } });
+    return { fill, check, is_filling: () => is_filling, note: () => note, cancel: () => { is_filling = false; } };
+}
+
+/* The selected tile shows its film, stopped on an image, where previews cannot be made: a Hisense TV gives the pixels of
+a video to no page, and shows one video at a time */
+
+var TILE_FILM_AFTER_MS = 700;
+
+function setup_tile_film() {
+    let video, timer;
+    document.addEventListener('focusin', ({ target }) => {
+        clearTimeout(timer);
+        if (video) { video.removeAttribute('src'); video.load(); video.remove(); } // frees the decoder
+        const icon = target.querySelector('.preview');
+        timer = icon && setTimeout(() => { video = tile_film(target.dataset.link, icon); }, TILE_FILM_AFTER_MS);
+    });
+}
+
+function tile_film(link, icon) {
+    const video = el('video', { muted: true, preload: 'auto', className: 'fileicon', src: encodeURIComponent(link) });
+    let from; // the start is often black
+    video.onloadedmetadata = () => {
+        video.currentTime = from = video.duration / 10;
+        video.play().catch(log_failure(link));
+    };
+    video.ontimeupdate = () => {
+        if (video.seeking || video.currentTime <= from) { return; }
+        video.ontimeupdate = null;
+        video.pause();
+        icon.before(video);
+    };
+    return video;
+}
+
+/* An app of a Hisense TV: this site without the cursor of the browser. How: https://github.com/carteakey/alvidaa */
+
+var HISENSE_APPS = { path: 'websdk/Appinfo.json', mode: 6 };
+
+function setup_install() {
+    const is_app = navigator.userAgent.includes('VIDAA');
+    if (is_app || !('HiUtils_createRequest' in window)) { return; }
+    dom('#menu')[0].prepend(el('input', { type: 'button', value: '📥', title: 'install on this TV', onclick: ({ target }) => {
+        target.value = install_on_tv(document.location.origin) ? 'Installed: unplug the TV for 10 seconds, then look at the end of its apps' : 'This TV refuses';
+    } }));
+}
+
+function install_on_tv(site) {
+    const { ret, msg } = HiUtils_createRequest('fileRead', HISENSE_APPS);
+    if (!ret) { return false; } // writing would remove the other apps
+    const Id = 'nginx-explorer', url = site + '/', icon = site + '/___ngxp/tv-icon.png';
+    const app = {
+        Id, AppName: Id, Title: Id, URL: url, StartCommand: url, IconURL: icon, Icon_96: icon, Image: icon, Thumb: icon,
+        Type: 'Browser', StoreType: 'custom', InstallTime: new Date().toISOString().slice(0, 10), RunTimes: 0, PreInstall: false,
+    };
+    const list = JSON.parse(msg);
+    list.AppInfo = [...list.AppInfo.filter((other) => other.Id != Id), app];
+    return HiUtils_createRequest('fileWrite', { ...HISENSE_APPS, writedata: JSON.stringify(list) }).ret;
 }
 
 /* Remotes that move a cursor
