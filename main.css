@@ -52,6 +52,7 @@ html {
     #ffd180 20px,
     #ffd180 30px
   ) #f6ba52;
+  min-height: 100%; /* else the stripes start again below a short page */
 }
 .hide {
     display: none;
@@ -211,8 +212,7 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
 
 /* TV pages, see tv.js. In rem, a part of the width: TVs say they are 960 to 1920 pixels wide */
 .tv {
-    background: #181818;
-    color: #eee;
+    color: #222;
     font: 1.7vw sans-serif;
 }
 .tv body {
@@ -234,6 +234,7 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     width: 300%;
     height: 300%;
     overflow: auto;
+    background-attachment: fixed; /* it scrolls at each press on an edge */
 }
 .tv.cursor body {
     position: fixed;
@@ -250,7 +251,10 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     display: none;
 }
 .tv :focus {
-    outline: .25rem solid #f6ba52;
+    outline: .3rem solid #222;
+}
+.tv .screen :focus {
+    outline-color: #f6ba52;
 }
 .tv nav {
     display: flex;
@@ -314,11 +318,12 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     align-items: center;
     height: 100%;
     border-radius: .4rem;
-    background: #2c2c2c;
+    background: #f6f6f6;
     overflow: hidden;
 }
 .tv td a:focus {
-    background: #555;
+    background: #222;
+    color: #fff;
 }
 .tv td span {
     display: -webkit-box;
@@ -351,7 +356,6 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     margin: 0;
     padding: 2rem;
     object-fit: contain;
-    background: #000;
 }
 .tv .posters .fileicon[src^='data:image/jpeg'], .tv .posters video.fileicon {
     padding: 0;
@@ -367,6 +371,7 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     width: 100%;
     height: 100%;
     background: #000;
+    color: #eee;
     outline: none;
 }
 .tv .screen video, .tv .screen img, .tv .screen canvas {
