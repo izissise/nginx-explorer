@@ -53,7 +53,7 @@ function subtitles_tests() {
     // a server that has one answer, and remembers what it was asked
     const with_server = async (answer, use) => {
         const original = globalThis.fetch, asked = [];
-        globalThis.fetch = async (url, options) => { asked.push([url, options?.headers?.Range]); return answer; };
+        globalThis.fetch = async (url, options) => { asked.push([url, ((options || {}).headers || {}).Range]); return answer; };
         try { await use(asked); } finally { globalThis.fetch = original; }
     };
 
@@ -233,11 +233,11 @@ function subtitles_tests() {
             for (let at = 0, chunk = 0; at < samples.length; chunk++) {
                 mdat.push(0xAA); // something else between the chunks
                 offsets.push(start + mdat.length);
-                for (const end = at + (per_chunk[chunk] ?? per_chunk[per_chunk.length - 1]); at < end && at < samples.length; at++) { mdat.push(...samples[at][1]); }
+                for (const end = at + (per_chunk[chunk] || per_chunk[per_chunk.length - 1]); at < end && at < samples.length; at++) { mdat.push(...samples[at][1]); }
             }
             const is_same = new Set(sizes).size == 1;
             return box('trak',
-                box('tkhd', number(0), number(0), number(0), number(id ?? i + 1)),
+                box('tkhd', number(0), number(0), number(0), number(id || i + 1)),
                 chapters ? box('tref', box('chap', number(chapters))) : [],
                 edits ? box('edts', table('elst', edits.length, edits.flatMap((edit) => [...edit, 0x10000]))) : [],
                 box('mdia', box('mdhd', number(0), number(0), number(0), number(1000), number(0), short(language)), box('hdlr', number(0), number(0), bytes_of(type)),
@@ -373,7 +373,7 @@ function subtitles_tests() {
     const text_line = (start, text = String(start)) => ({ start, end: start + 2, text });
     const film_line = (start, read = async () => text_line(start)) => ({ start, end: start + 2, read });
     const inside = (label, lines = [], is_readable = true) => ({ label, lines, is_readable });
-    globalThis.VTTCue ??= class { constructor(start, end, text) { Object.assign(this, { startTime: start, endTime: end, text }); } };
+    globalThis.VTTCue = globalThis.VTTCue || class { constructor(start, end, text) { Object.assign(this, { startTime: start, endTime: end, text }); } };
 
     QUnit.module('line_loader', function() {
         const loader_for = (lines) => {
@@ -416,33 +416,34 @@ function subtitles_tests() {
 
     QUnit.module('subtitle_choice', function() {
         const player_with = () => {
-            const video = fake_video(), button = {}, pictures = [];
-            return { video, button, pictures, subtitles: subtitle_choice(video, button, (picture) => pictures.push(picture)), press: () => { button.onclick(); return showing(video); } };
+            const video = fake_video(), names = [], pictures = [];
+            const subtitles = subtitle_choice(video, (picture) => pictures.push(picture), (name) => names.push(name));
+            return { video, names, pictures, subtitles, press: () => { subtitles.next(); return showing(video); } };
         };
         QUnit.test('no subtitles at all', function(assert) {
-            const { button, press } = player_with();
-            assert.equal(button.value, '💬 -');
+            const { names, press } = player_with();
+            assert.equal(names.pop(), '-');
             assert.equal(press(), '');
-            assert.equal(button.value, '💬 -');
+            assert.equal(names.pop(), '-');
         });
-        QUnit.test('the button goes through all of them, one at a time', function(assert) {
-            const { video, button, subtitles, press } = player_with();
+        QUnit.test('next() goes through all of them, one at a time', function(assert) {
+            const { video, names, subtitles, press } = player_with();
             subtitles.add_file('srt', Promise.resolve([]));
             subtitles.add_file('fr.srt', Promise.resolve([]));
             subtitles.set_inside([inside('jpn')]);
             assert.equal(showing(video), 'srt', 'the first one is on');
-            assert.equal(button.value, '💬 srt');
+            assert.equal(names.pop(), 'srt');
             assert.equal([press(), press(), press(), press()].join(), 'fr.srt,jpn,,srt');
         });
         QUnit.test('none stays none when others arrive or the film plays again', function(assert) {
-            const { video, button, subtitles, press } = player_with();
+            const { video, names, subtitles, press } = player_with();
             subtitles.add_file('srt', Promise.resolve([]));
             assert.equal(press(), '');
             subtitles.set_inside([inside('fre')]);
             video.add(fake_track('', 'eng'));
             video.send('playing');
             assert.equal(showing(video), '');
-            assert.equal(button.value, '💬 -');
+            assert.equal(names.pop(), '-');
         });
         QUnit.test('a choice stays when others arrive', function(assert) {
             const { video, subtitles, press } = player_with();
@@ -451,6 +452,25 @@ function subtitles_tests() {
             press();
             subtitles.set_inside([inside('jpn')]);
             assert.equal(showing(video), 'fr.srt');
+        });
+        QUnit.test('chosen in the menu of the video', async function(assert) {
+            const { video, names, subtitles } = player_with();
+            const menu = (chosen) => { for (const track of video.textTracks) { track.mode = track.label == chosen ? 'showing' : 'disabled'; } video.textTracks.send('change'); };
+            const asked = [], line = { ...film_line(0), read: async () => { asked.push('read'); return text_line(0); } };
+            subtitles.set_inside([inside('fre'), inside('jpn', [line])]);
+            await settled();
+            menu('jpn');
+            assert.equal(names.pop(), 'fre', 'without its controls, the video has no menu');
+            assert.deepEqual(asked, []);
+            video.controls = true;
+            menu('jpn');
+            assert.equal(names.pop(), 'jpn');
+            assert.deepEqual(asked, ['read'], 'its lines are read at once');
+            video.send('playing');
+            assert.equal(showing(video), 'jpn', 'and it stays');
+            menu('off');
+            video.send('playing');
+            assert.equal(showing(video), '');
         });
         QUnit.test('the ones the browser lists are replaced by the ones read here', function(assert) {
             const { video, subtitles, press } = player_with();

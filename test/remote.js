@@ -24,6 +24,13 @@ function remote_tests() {
             check('/S%C3%A9ries/100%25%20%231/2024/', ['a', '🗃️', '/'], ['a', 'Séries', '/S%C3%A9ries/'], ['a', '100% #1', '/S%C3%A9ries/100%25%20%231/'], ['span', '2024', '']);
         });
 
+        QUnit.test('vlc_link', function(assert) {
+            const film = new URL('http://192.168.1.2:8080/S%C3%A9ries/A%20%231%3B.mkv');
+            assert.equal(vlc_link(film, { userAgent: 'Mozilla/5.0 (Android 11; Mobile; rv:162.0)' }),
+                'intent://192.168.1.2:8080/S%C3%A9ries/A%20%231%3B.mkv#Intent;scheme=http;package=org.videolan.vlc;type=video/*;end');
+            assert.equal(decodeURIComponent(vlc_link(film, { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' }).split(',')[1]), '#EXTM3U\n' + film.href + '\n');
+        });
+
         QUnit.test('box_towards', function(assert) {
             const box = (left, top, width = 90, height = 40) => ({ left, top, right: left + width, bottom: top + height });
             const boxes = [
@@ -43,13 +50,13 @@ function remote_tests() {
             check(6, 3, undefined, 7, 5);
         });
 
-        QUnit.test('arrow_of_cursor', function(assert) {
-            const check = (expected, clientX, clientY, movementX = 0, movementY = 0) => assert.equal(arrow_of_cursor({ clientX, clientY, movementX, movementY }, 1280, 720), expected);
+        QUnit.test('arrow_of_move', function(assert) {
+            const check = (expected, clientX, clientY, movementX = 0, movementY = 0) => assert.equal(arrow_of_move({ clientX, clientY, movementX, movementY }, 1280, 720), expected);
             check('ArrowRight', 776, 388, 6); check('ArrowLeft', 776, 388, -30); check('ArrowDown', 776, 392, 0, 6); check('ArrowUp', 776, 392, 0, -6);
             check(undefined, 776, 388); // the page changed under it
             check('ArrowRight', 1272, 300); check('ArrowLeft', 0, 300); check('ArrowDown', 500, 712); check('ArrowUp', 500, 0); // against the edges
             check(undefined, 1272, 712); check('ArrowLeft', 1268, 712, -6); // a corner
-            assert.deepEqual([arrow_of(120, 0), arrow_of(0, -120), arrow_of(0, 0.4)], ['ArrowRight', 'ArrowUp', undefined]); // scrolled
+            assert.deepEqual([arrow_towards(120, 0), arrow_towards(0, -120), arrow_towards(0, 0.4)], ['ArrowRight', 'ArrowUp', undefined]); // scrolled
         });
 
         QUnit.test('seeker_of: presses add up, the film moves once', async function(assert) {
@@ -60,13 +67,13 @@ function remote_tests() {
             const [back, forward] = [seeker.move(-10), seeker.move(10)];
             forward({}); forward({}); back({});
             assert.deepEqual([seeker.time(), video.at, draws], [60, 50, 3], 'shown at once');
-            await wait(SEEK_AFTER_MS + 50);
+            await wait(TV_SEEK_AFTER_MS + 50);
             assert.deepEqual(moves, [60]);
             forward({}); forward({ repeat: true });
             assert.equal(seeker.time(), 100, 'a held key is faster, and stops at the end');
             for (let i = 0; i < 9; i++) { back({ repeat: true }); }
             assert.equal(seeker.time(), 0);
-            await wait(SEEK_AFTER_MS + 50);
+            await wait(TV_SEEK_AFTER_MS + 50);
             assert.deepEqual(moves, [60, 0]);
             video.duration = NaN; // not known yet
             forward({});
@@ -86,7 +93,8 @@ function remote_tests() {
             const list = table(['Filename'], rows);
             dom('#qunit-fixture')[0].append(el('style', { innerText: '.hide { display: none !important }' }), list);
             dom('#ftbody')[0].style = 'display: grid; grid-template-columns: 100px 100px';
-            const real = { film_player, open_film };
+            const real = { film_player, open_film, play_in_vlc }, vlc = [];
+            play_in_vlc = (link) => { vlc.push(link); };
             let is_paused = true, subtitle_clicks = 0;
             film_player = (link) => {
                 const player = real.film_player(link), video = player.querySelector('video');
@@ -94,10 +102,9 @@ function remote_tests() {
                 video.play = async () => { is_paused = false; };
                 video.pause = () => { is_paused = true; };
                 player.querySelector('source').src = PIXEL;
-                player.querySelector('input').onclick = () => { subtitle_clicks++; };
                 return player;
             };
-            open_film = () => {};
+            open_film = () => ({ next: () => { subtitle_clicks++; } });
             const press = (key, more) => {
                 const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more });
                 document.activeElement.dispatchEvent(event);
@@ -132,6 +139,9 @@ function remote_tests() {
                 assert.equal(subtitle_clicks, 1);
                 const speeds = TV_SPEEDS.map(() => { press('ArrowDown'); return screen().querySelector('video').playbackRate; });
                 assert.deepEqual(speeds, [1.25, 1.5, 2, 1]);
+                const holds = [0, 400, TV_HOLD_MS + 100, TV_HOLD_MS + 150].map((timeStamp, i) => { remote_keys.Enter({ repeat: i > 0, timeStamp }); return vlc.length; });
+                assert.deepEqual([...holds, ...vlc], navigator.userAgent.includes('Android') ? [0, 0, 1, 1, 'b.mkv'] : [0, 0, 0, 0], 'OK held: VLC, where there is one');
+                assert.ok(navigator.userAgent.includes('Android') == is_paused);
                 press('Escape');
                 assert.notOk(screen());
                 assert.equal(at(), 'b.mkv', 'back on its tile');
@@ -151,8 +161,8 @@ function remote_tests() {
                 Object.assign(window, real);
                 document.removeEventListener('keydown', on_remote_key);
                 document.removeEventListener('click', on_tile_click);
-                screen()?.remove();
-                sessionStorage.removeItem(TV_PLACE_KEY + document.location.pathname);
+                if (screen()) { screen().remove(); }
+                sessionStorage.removeItem(TV_LAST_TILE_KEY + document.location.pathname);
             }
         });
 
@@ -161,7 +171,7 @@ function remote_tests() {
             const key = ({ key, repeat }) => { keys.push(key + (repeat ? ' held' : '')); };
             const send = (type, options) => document.body.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 50, clientY: 50, ...options }));
             const taken = () => keys.splice(0).join();
-            const released = () => wait(CURSOR_HELD_MS + 50);
+            const released = () => wait(CURSOR_RELEASED_MS + 50);
             const button = el('input', { type: 'button' });
             let clicks = 0;
             button.addEventListener('click', () => { clicks++; });
@@ -178,13 +188,18 @@ function remote_tests() {
                 send('mousemove', { movementY: 6 });
                 send('mousemove', { movementY: 30 });
                 assert.equal(taken(), 'ArrowDown', 'one press, although it moves twice');
-                for (const end = Date.now() + CURSOR_STEP_MS + 50; Date.now() < end; await wait(30)) { send('mousemove', { movementY: 30 }); }
+                for (const end = Date.now() + CURSOR_REPEAT_MS + 50; Date.now() < end; await wait(30)) { send('mousemove', { movementY: 30 }); }
                 assert.equal(taken(), 'ArrowDown held');
                 await released();
                 page.scrollBy(-120, 0);
                 await released();
                 assert.equal(taken(), 'ArrowLeft', 'against an edge, the TV scrolls');
                 assert.deepEqual([page.scrollLeft, page.scrollTop].map(Math.round), [innerWidth, innerHeight], 'room to scroll again');
+
+                page.scrollBy(100, 0); // where the middle was, before the bar of the browser opened or closed
+                window.dispatchEvent(new Event('resize'));
+                await released();
+                assert.equal(taken(), '', 'another size of the window is not a press');
 
                 assert.notOk(send('click', { detail: 1 }), 'where the cursor is does not matter');
                 assert.equal(clicks, 1, 'OK is for what is selected');

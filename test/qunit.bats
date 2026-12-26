@@ -79,6 +79,11 @@ QUnit.start();
 JS
 }
 
+@test "the app runs in the browsers of TVs from 2020: no ?. nor ??" {
+    run grep -nE '\?\.[a-zA-Z(\[]|\?\?' "$BATS_TEST_DIRNAME"/../main.js "$BATS_TEST_DIRNAME"/../video.js "$BATS_TEST_DIRNAME"/../tv.js
+    assert_failure 1
+}
+
 @test "qunit: main.js, video.js and tv.js pass the QUnit tests of test/qunit.html in node" {
     # shellcheck disable=SC2086 # the list of test files
     run qunit $QUNIT_TESTS

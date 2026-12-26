@@ -317,12 +317,11 @@ function media_actions() {
 
 function film_player(link) {
     return el('span', {}, [
-        el('video', { width: '320', height: '240', controls: 'controls', preload: 'none', controlsList: 'nofullscreen' }, [
+        el('video', { width: '320', height: '240', controls: 'controls', preload: 'none' }, [
             // no type: browsers that say no to mkv or avi may still play them
             el('source', { src: encodeURIComponent(link) }, [], { 'onerror': 'event.target.closest(".player").previousSibling.disabled = "disabled"' })
         ]),
-        el('input', { type: 'button', value: "💬", title: 'subtitles' }),
-        el('input', { type: 'button', value: "⛶", title: 'full screen' }, [], { 'onclick': 'toggle_fullscreen(event.target.parentNode)' }),
+        el('input', { type: 'button', value: "VLC", title: 'play in VLC' }, [], { 'onclick': 'play_in_vlc(event.target.parentNode.dataset.film)' }),
     ], { 'class': 'hide player', 'data-film': link });
 }
 
@@ -337,7 +336,7 @@ function format_media_el(link) {
     var err_disable = { 'onerror': 'event.target.parentNode.previousSibling.disabled = "disabled"' };
     var m = {
         'gif,png,jpeg,jpg,tiff,bpm': () => media_html(
-            "🖼️", el('img', { width: '320', }, [], { 'class': 'hide', 'data-src': link }),
+            "🖼️", el('img', { width: '320', }, [], { 'class': 'hide', 'data-src': encodeURIComponent(link) }),
             'event.target.nextSibling.src = event.target.nextSibling.dataset.src',
         ),
         [[...FILM_EXTENSIONS, 'ogg']]: () => media_html(
@@ -345,7 +344,7 @@ function format_media_el(link) {
         ),
         'mp3,wav,ogg,aac,flac': () => media_html(
             "📻", el('audio', { width: '320', controls: 'controls', preload: 'none' }, [
-                el('source', { src: link, }, [], err_disable)
+                el('source', { src: encodeURIComponent(link) }, [], err_disable)
             ], { 'class': 'hide' }), ''
         ),
     };

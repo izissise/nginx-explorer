@@ -1,18 +1,18 @@
-/* The pages on a TV: tiles and a player for the arrows, OK and Back of a remote. Loaded after main.js and video.js */
+/* The pages on a TV: tiles and a player, used with the arrows, OK and Back of a remote. Loaded after main.js and video.js */
 
-var TV_KEY = 'ngxp tv'; // in localStorage: the TV pages, on something else than a TV
-var TV_PLACE_KEY = 'ngxp tv place ';
+var TV_KEY = 'ngxp tv'; // localStorage: 'yes' or 'no', once chosen with the 📺 button
+var TV_LAST_TILE_KEY = 'ngxp tv last tile '; // sessionStorage, one for each directory
 var TV_SOUNDS = ['mp3', 'wav', 'ogg', 'aac', 'flac'];
 var TV_IMAGES = ['gif', 'png', 'jpeg', 'jpg', 'bmp', 'webp'];
 var TV_SPEEDS = [1, 1.25, 1.5, 2];
-var CURSOR_HELD_MS = 150; // a key held down moves the cursor again before that
-var CURSOR_STEP_MS = 250;
-var CURSOR_EDGE_PX = 10; // a Hisense TV stops it 8 before the right and the bottom
-var SEEK_AFTER_MS = 400; // the film moves once the key is released: each move asks the server
+var TV_BAR_VISIBLE_MS = 3000;
+var TV_HOLD_MS = 1000;
+var TV_SEEK_AFTER_MS = 400;
 
-// Some say they are a phone or a computer, but there is nothing to touch and no mouse
 function is_tv({ userAgent, maxTouchPoints }, has_mouse) {
-    return userAgent.includes('TV') || (!maxTouchPoints && (userAgent.includes('Android') || !has_mouse));
+    if (userAgent.includes('TV')) { return true; }
+    // Firefox on an Android TV says it is a phone, and a Hisense TV says it is a computer
+    return !maxTouchPoints && (userAgent.includes('Android') || !has_mouse);
 }
 
 function toggle_tv() {
@@ -22,22 +22,28 @@ function toggle_tv() {
 
 function setup_tv() {
     const is_real_tv = is_tv(navigator, matchMedia('(any-hover: hover)').matches);
-    dom('#menu input[title="TV mode"]')[0].classList.toggle('hide', is_tv(navigator, true)); // could be a computer without a mouse
-    if ((localStorage.getItem(TV_KEY) ?? (is_real_tv ? 'yes' : 'no')) == 'no') { return; }
+    // having no mouse is only a hint: the 📺 button stays, to leave these pages on a computer
+    dom('#menu input[title="TV mode"]')[0].classList.toggle('hide', is_tv(navigator, true));
+    const is_wanted = localStorage.getItem(TV_KEY) || (is_real_tv ? 'yes' : 'no');
+    if (is_wanted == 'no') { return; }
+
+    const { pathname } = document.location;
     document.documentElement.classList.add('tv');
     document.documentElement.classList.toggle('hisense', 'Hisense' in window);
-    document.body.prepend(el('nav', {}, path_links(document.location.pathname)));
-    dom('#ftbody')[0]?.classList.toggle('posters', dom('.preview').length > 0);
+    document.body.prepend(el('nav', {}, path_links(pathname)));
+    dom('#ftbody').forEach((list) => list.classList.toggle('posters', dom('.preview').length > 0));
     hide_subtitle_files([...dom('#ftbody tr')]);
-    for (const tile of tiles()) { tile.removeAttribute('download'); } // texts are shown, instead of a question
+    for (const tile of tiles()) { tile.removeAttribute('download'); } // OK on a text file shows it
+
     document.addEventListener('keydown', on_remote_key);
     document.addEventListener('click', on_tile_click);
     if (is_real_tv) { setup_cursor_remote(); } else { setup_mouse(); }
-    const place = sessionStorage.getItem(TV_PLACE_KEY + document.location.pathname);
-    focus_on(tiles().find((tile) => tile.dataset.link == place) ?? tiles()[0] ?? reachable()[0]);
+
+    const last_tile = sessionStorage.getItem(TV_LAST_TILE_KEY + pathname);
+    focus_on(tiles().find((tile) => tile.dataset.link == last_tile) || tiles()[0] || focusable()[0]);
 }
 
-// '/films/2024/': 🗃️ and films are links, 2024 is where we are
+// '/films/2024/' gives 🗃️ › films › 2024, all links but the last one
 function path_links(pathname) {
     const names = pathname.split('/').slice(1, -1);
     return ['', ...names].map((name, i) => el(i && i == names.length ? 'span' : 'a', {
@@ -46,247 +52,370 @@ function path_links(pathname) {
     }));
 }
 
-// the player finds the ones of its film
+// 'film.fr.srt' is of no use in the listing: the player finds it by itself
 function hide_subtitle_files(rows) {
     const files = rows.map((tr) => tr.cells[0].dataset.sort);
-    const subtitles = new Set(files.filter((file) => FILM_EXTENSIONS.includes(file_ext(file)))
-        .flatMap((film) => srt_files_of(film, files).map(({ file }) => file)));
-    rows.forEach((tr, i) => tr.classList.toggle('hide', subtitles.has(files[i])));
+    const films = files.filter((file) => FILM_EXTENSIONS.includes(file_ext(file)));
+    const subtitles = films.flatMap((film) => srt_files_of(film, files).map(({ file }) => file));
+    rows.forEach((tr, i) => tr.classList.toggle('hide', subtitles.includes(files[i])));
 }
 
-/* The remote */
+/* The keys of the remote */
 
-var LIST_KEYS = { ArrowUp: move_focus, ArrowDown: move_focus, ArrowLeft: move_focus, ArrowRight: move_focus }; // OK clicks by itself
-var remote_keys = LIST_KEYS; // key -> what it does now
+var LISTING_KEYS = { ArrowUp: move_focus, ArrowDown: move_focus, ArrowLeft: move_focus, ArrowRight: move_focus };
+var remote_keys = LISTING_KEYS; // what each key does now, open_screen() changes it
 
 function on_remote_key(event) {
-    const { key, target, repeat, altKey, ctrlKey, metaKey } = event;
+    const { key, target } = event;
+    if (event.altKey || event.ctrlKey || event.metaKey) { return; } // a shortcut of the browser
     const is_text = ['text', 'password'].includes(target.type);
-    if (altKey || ctrlKey || metaKey || (is_text && ['ArrowLeft', 'ArrowRight'].includes(key))) { return; }
-    if (is_text && key == 'Enter' && [...target.form.elements].some(({ value }) => !value)) { // would send the form
+    if (is_text && ['ArrowLeft', 'ArrowRight'].includes(key)) { return; } // moves in the text
+    if (is_text && key == 'Enter' && [...target.form.elements].some(({ value }) => !value)) {
+        event.preventDefault(); // the form is not filled yet, do not send it
+        open_keyboard(target);
+    } else if (remote_keys[key]) {
         event.preventDefault();
-        target.blur();
-        target.focus(); // opens the keyboard, during a key press only
-        return;
+        remote_keys[key](event);
+    } else if (key == 'Enter' && event.repeat) {
+        event.preventDefault(); // the browser clicks on Enter, once is enough when OK is held
     }
-    if (repeat && key == 'Enter') { event.preventDefault(); return; } // held a bit long: not a second OK
-    if (!remote_keys[key]) { return; }
-    event.preventDefault();
-    remote_keys[key](event);
 }
 
-// Some remotes move a cursor, and the page never sees their keys: each of its moves is taken as an arrow, and a click as OK.
-// At the edges the cursor stays there but the TV scrolls the page: html.cursor has room for that, and is put back in the middle.
-function setup_cursor_remote() {
-    const page = document.documentElement;
-    let moved_at = -Infinity, pressed_at = -Infinity, sideways = 0;
-    const on_arrow = (key, { timeStamp }) => {
-        if (!key) { return; }
-        const repeat = timeStamp - moved_at < CURSOR_HELD_MS;
-        moved_at = timeStamp;
-        if (repeat && timeStamp - pressed_at < CURSOR_STEP_MS) { return; }
-        pressed_at = timeStamp;
-        press(key, repeat);
-    };
-    const to_middle = () => page.scrollTo(innerWidth, innerHeight);
-    const listeners = {
-        mousemove: (event) => {
-            if (event.movementX && event.movementY) { // no arrow does that: one points with this remote
-                if (++sideways < 3) { return; }
-                for (const type in listeners) { document.removeEventListener(type, listeners[type], true); }
-                setup_mouse();
-                return;
-            }
-            if (!page.classList.contains('cursor')) {
-                page.classList.add('cursor');
-                to_middle();
-                focus_on(document.activeElement);
-            }
-            on_arrow(arrow_of_cursor(event, innerWidth, innerHeight), event);
-        },
-        scroll: (event) => {
-            if (event.target != document) { return; }
-            on_arrow(arrow_of(page.scrollLeft - innerWidth, page.scrollTop - innerHeight), event);
-            to_middle();
-        },
-        mousedown: (event) => event.preventDefault(), // would select what is under the cursor
-        click: (event) => {
-            if (!event.detail) { return; } // from press(), or a form sent with a key
-            event.preventDefault();
-            event.stopPropagation();
-            press('Enter');
-        },
-    };
-    for (const type in listeners) { document.addEventListener(type, listeners[type], true); }
-}
-
-function arrow_of(x, y) {
-    if (Math.abs(x) >= 1) { return x > 0 ? 'ArrowRight' : 'ArrowLeft'; }
-    if (Math.abs(y) >= 1) { return y > 0 ? 'ArrowDown' : 'ArrowUp'; }
-}
-
-// A move of 0 is one against an edge. Nothing in a corner, where it can be one or the other
-function arrow_of_cursor({ movementX, movementY, clientX, clientY }, width, height) {
-    if (movementX || movementY) { return arrow_of(movementX, movementY); }
-    const edge = (at, length) => at <= 0 ? -1 : at >= length - CURSOR_EDGE_PX ? 1 : 0;
-    const x = edge(clientX, width), y = edge(clientY, height);
-    return x && y ? undefined : arrow_of(x, y);
-}
-
-// The cursor is shown, what it is on is selected
-function setup_mouse() {
-    document.documentElement.classList.remove('cursor');
-    document.documentElement.classList.add('mouse');
-    document.addEventListener('mousemove', ({ target, movementX, movementY }) => {
-        if (movementX || movementY) { target.closest('#ftbody a')?.focus({ preventScroll: true }); } // not when the page scrolls under it
-    });
-}
-
-function press(key, repeat = false) {
-    const target = document.activeElement;
-    const is_unused = target.dispatchEvent(new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true }));
-    if (is_unused && key == 'Enter') { target.click(); }
+// A TV shows its keyboard when a field gets the focus during a key press
+function open_keyboard(field) {
+    field.blur();
+    field.focus();
 }
 
 function tiles() {
     return [...dom('#ftbody tr:not(.hide) a')];
 }
 
-function reachable() {
-    return [...dom('a[href], input:not(:disabled)')].filter((e) => e.getClientRects().length);
+function focusable() {
+    return [...dom('a[href], input:not(:disabled)')].filter((element) => element.getClientRects().length); // the visible ones
 }
 
 function focus_on(element) {
-    element?.focus({ preventScroll: true });
-    element?.scrollIntoView({ block: 'center' });
+    if (!element) { return; }
+    element.focus({ preventScroll: true });
+    element.scrollIntoView({ block: 'center' });
 }
 
 function move_focus({ key }) {
-    const all = reachable(), at = all.indexOf(document.activeElement);
-    const boxes = all.map((e) => e.getBoundingClientRect());
-    focus_on(at < 0 ? tiles()[0] ?? all[0] : all[box_towards(key, boxes[at], boxes)]);
+    const elements = focusable();
+    const current = elements.indexOf(document.activeElement);
+    if (current < 0) { focus_on(tiles()[0] || elements[0]); return; }
+    const boxes = elements.map((element) => element.getBoundingClientRect());
+    focus_on(elements[box_towards(key, boxes[current], boxes)]);
 }
 
-// Index of the closest box: in the same row for left and right, in the closest row for up and down
+// Index of the closest box in the direction of the arrow, undefined when there is none
 function box_towards(key, from, boxes) {
-    const is_sideways = ['ArrowLeft', 'ArrowRight'].includes(key);
-    const ahead = {
-        ArrowUp: (box) => from.top - box.bottom, ArrowDown: (box) => box.top - from.bottom,
-        ArrowLeft: (box) => from.left - box.right, ArrowRight: (box) => box.left - from.right,
+    const distance_to = {
+        ArrowUp: (box) => from.top - box.bottom,
+        ArrowDown: (box) => box.top - from.bottom,
+        ArrowLeft: (box) => from.left - box.right,
+        ArrowRight: (box) => box.left - from.right,
     }[key];
-    const found = boxes.map((box, index) => ({ index, box, ahead: Math.round(ahead(box)), aside: Math.abs(box.left - from.left) }))
-        .filter(({ box, ahead }) => ahead >= 0 && (!is_sideways || (box.top < from.bottom && box.bottom > from.top)));
-    return found.sort((a, b) => a.ahead - b.ahead || a.aside - b.aside)[0]?.index;
+    const is_in_row = (box) => box.top < from.bottom && box.bottom > from.top;
+    const is_allowed = ['ArrowLeft', 'ArrowRight'].includes(key) ? is_in_row : () => true;
+    const [closest] = boxes
+        .map((box, index) => ({ box, index, distance: Math.round(distance_to(box)), shift: Math.abs(box.left - from.left) }))
+        .filter(({ box, distance }) => distance >= 0 && is_allowed(box))
+        .sort((a, b) => a.distance - b.distance || a.shift - b.shift); // in the next row, the one most in line
+    return closest && closest.index;
 }
 
-/* What OK opens */
+/* What OK opens: images, films and music. The browser opens the rest (directories, texts...) */
 
 function on_tile_click(event) {
     const tile = event.target.closest('#ftbody a');
     if (!tile) { return; }
     const { link } = tile.dataset, ext = file_ext(link);
-    sessionStorage.setItem(TV_PLACE_KEY + document.location.pathname, link); // to be there again after Back
-    const open = [...FILM_EXTENSIONS, ...TV_SOUNDS].includes(ext) ? open_film_on_tv : TV_IMAGES.includes(ext) ? open_image_on_tv : null;
-    if (!open) { return; } // a directory, or a download
-    event.preventDefault();
-    open(tile);
+    sessionStorage.setItem(TV_LAST_TILE_KEY + document.location.pathname, link);
+    if (TV_IMAGES.includes(ext)) {
+        event.preventDefault();
+        open_image_on_tv(tile);
+    } else if (FILM_EXTENSIONS.includes(ext) || TV_SOUNDS.includes(ext)) {
+        event.preventDefault();
+        open_film_on_tv(tile);
+    }
 }
 
-// Shows `screen` over the page until Back, `keys` are for the remote meanwhile. on_close gives the tile to go back to
+// Shows an element over the whole page until Back. `keys` replaces what the remote does meanwhile,
+// on_close() gives the tile to focus afterwards. Returns a function that closes it.
 function open_screen(screen, keys, on_close) {
     const close = () => {
-        if (!screen.isConnected) { return; }
-        remote_keys = LIST_KEYS;
+        if (!screen.isConnected) { return; } // already closed
+        remote_keys = LISTING_KEYS;
         screen.remove(); // also leaves full screen
         focus_on(on_close());
     };
     remote_keys = { ...keys, Escape: close, GoBack: close, BrowserBack: close };
     screen.classList.add('screen');
-    screen.tabIndex = -1;
+    screen.tabIndex = -1; // can have the focus, to get the keys
     document.body.append(screen);
     screen.focus();
-    // Back leaves full screen, and the page does not see the key
+    // in full screen the browser keeps the Back key for itself: it leaves full screen, and that is all the page sees
     screen.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) { close(); } });
-    screen.requestFullscreen?.().catch(log_failure('full screen'));
+    if (screen.requestFullscreen) { screen.requestFullscreen().catch(log_failure('full screen')); }
     return close;
 }
 
 function open_image_on_tv(tile) {
     const images = tiles().filter(({ dataset }) => TV_IMAGES.includes(file_ext(dataset.link)));
     const img = el('img');
-    let at = images.indexOf(tile);
-    const show = (step) => () => {
-        at = Math.min(Math.max(at + step, 0), images.length - 1);
-        img.src = encodeURIComponent(images[at].dataset.link);
+    let current = images.indexOf(tile);
+    const show = (index) => {
+        if (!images[index]) { return; } // before the first one or after the last one
+        current = index;
+        img.src = encodeURIComponent(images[index].dataset.link);
     };
-    show(0)();
-    open_screen(el('div', {}, [img]), { ArrowLeft: show(-1), ArrowRight: show(1) }, () => images[at]);
+    show(current);
+    open_screen(el('div', {}, [img]), {
+        ArrowLeft: () => show(current - 1),
+        ArrowRight: () => show(current + 1),
+    }, () => images[current]);
 }
+
+/* The player */
 
 function open_film_on_tv(tile) {
     const { link } = tile.dataset;
-    const player = film_player(link);
-    const [video, source, subtitles] = ['video', 'source', 'input[title="subtitles"]'].map((select) => player.querySelector(select));
-    const title = el('span', { innerText: link }), time = el('span'), progress = el('progress');
-    const speed = el('input', { type: 'button', title: 'speed' });
-    const hints = el('span', { innerText: '◀ ▶ 10 s   ▲ 💬   ▼ ⏩   OK ⏯' });
-    const draw = () => {
-        const length = Number.isFinite(video.duration) ? video.duration : 0, at = seeker.time();
-        Object.assign(progress, { max: length || 1, value: at });
-        time.innerText = '{0} {1} / {2}'.format(video.paused ? '⏸' : video.readyState < 3 ? '⏳' : '▶', format_time(at), format_time(length));
-        speed.value = '⏩ {0}x'.format(video.playbackRate);
-        player.classList.toggle('awake', video.paused || !video.videoWidth || video.error); // music has nothing else to show
-    };
+    const player = film_player(link), video = player.querySelector('video');
+    const bar = film_bar(link);
+    const draw = () => draw_film_bar(bar, video, seeker.time());
     const seeker = seeker_of(video, draw);
-    const pause = () => video.paused ? video.play().catch(log_failure(link)) : video.pause();
-    const next_subtitles = ({ repeat }) => repeat || subtitles.click();
-    const next_speed = ({ repeat }) => { if (!repeat) { video.playbackRate = TV_SPEEDS[(TV_SPEEDS.indexOf(video.playbackRate) + 1) % TV_SPEEDS.length]; } };
 
+    const play = () => video.play().catch(log_failure(link));
+    const play_or_pause = () => { if (video.paused) { play(); } else { video.pause(); } };
+    const next_subtitles = () => film.next();
+    const next_speed = () => { video.playbackRate = TV_SPEEDS[(TV_SPEEDS.indexOf(video.playbackRate) + 1) % TV_SPEEDS.length]; };
+    const to_vlc = () => { if (has_vlc()) { video.pause(); play_in_vlc(link); } };
+    const once = (action) => ({ repeat }) => { if (!repeat) { action(); } }; // not again while the key is held
+
+    player.append(el('div', {}, Object.values(bar), { 'class': 'tv_bar' }));
     player.classList.remove('hide');
-    player.append(el('div', {}, [title, speed, subtitles, time, progress, hints], { 'class': 'tv_bar' }));
+    hide_bar_when_idle(player);
     video.controls = false;
-    video.addEventListener('click', pause);
-    speed.addEventListener('click', next_speed);
-    progress.addEventListener('click', ({ offsetX }) => { video.currentTime = offsetX / progress.offsetWidth * video.duration; });
     for (const event of ['timeupdate', 'play', 'pause', 'waiting', 'canplay', 'loadedmetadata', 'ratechange']) { video.addEventListener(event, draw); }
-    player.addEventListener('error', () => { title.innerText = '⚠️ This browser cannot play {0}'.format(link); draw(); }, true);
+    player.addEventListener('error', () => { bar.title.innerText = '⚠️ This browser cannot play {0}'.format(link); draw(); }, true);
 
-    let next = tile;
+    // on a computer, the mouse
+    video.addEventListener('click', play_or_pause);
+    bar.speed.addEventListener('click', next_speed);
+    bar.subtitles.addEventListener('click', next_subtitles);
+    bar.progress.addEventListener('click', ({ offsetX }) => { video.currentTime = offsetX / bar.progress.offsetWidth * video.duration; });
+
+    let tile_after = tile;
     const close = open_screen(player, {
-        Enter: pause, ' ': pause, MediaPlayPause: pause, MediaPlay: () => video.play(), MediaPause: () => video.pause(),
-        ArrowLeft: seeker.move(-10), ArrowRight: seeker.move(10), MediaRewind: seeker.move(-60), MediaFastForward: seeker.move(60),
-        ArrowUp: next_subtitles, ArrowDown: next_speed,
+        Enter: press_or_hold(play_or_pause, to_vlc),
+        ArrowLeft: seeker.move(-10),
+        ArrowRight: seeker.move(10),
+        ArrowUp: once(next_subtitles),
+        ArrowDown: once(next_speed),
+        ' ': once(play_or_pause),
+        MediaPlayPause: once(play_or_pause),
+        MediaPlay: play,
+        MediaPause: () => video.pause(),
+        MediaRewind: seeker.move(-60),
+        MediaFastForward: seeker.move(60),
     }, () => {
         video.pause();
-        source.remove();
-        video.load(); // stops the download and frees the decoder, a TV may have only one
-        return next;
+        player.querySelector('source').remove();
+        video.load(); // without a source: stops the download and frees the decoder, a TV may have only one
+        return tile_after;
     });
     video.addEventListener('ended', () => {
-        if (seeker.time() < video.currentTime) { video.addEventListener('seeked', () => video.play(), { once: true }); return; } // was going back
+        if (seeker.time() < video.currentTime) { // ◀ was pressed just before the end: goes on from there
+            video.addEventListener('seeked', play, { once: true });
+            return;
+        }
         const all = tiles();
-        next = all[all.indexOf(tile) + 1] ?? tile;
+        tile_after = all[all.indexOf(tile) + 1] || tile;
         close();
     });
-    open_film(player);
-    video.play().catch(log_failure(link));
+
+    const film = open_film(player, (name) => { bar.subtitles.value = '💬 ' + name; });
+    play();
     draw();
 }
 
-// Adds up the presses, faster when the key is held, then moves the film once
-function seeker_of(video, draw) {
-    let target, timer;
+// Android TVs may have it, and computers. The other TVs do not
+function has_vlc() {
+    return navigator.userAgent.includes('Android') || document.documentElement.classList.contains('mouse');
+}
+
+function film_bar(link) {
     return {
-        time: () => target ?? video.currentTime,
-        move: (seconds) => ({ repeat }) => {
-            target = Math.min(Math.max((target ?? video.currentTime) + seconds * (repeat ? 3 : 1), 0), video.duration || 0);
-            clearTimeout(timer);
-            timer = setTimeout(() => { video.currentTime = target; target = undefined; }, SEEK_AFTER_MS);
-            draw();
-        },
+        title: el('span', { innerText: link }),
+        speed: el('input', { type: 'button', title: 'speed' }),
+        subtitles: el('input', { type: 'button', title: 'subtitles' }),
+        time: el('span'),
+        progress: el('progress'),
+        keys: el('span', { innerText: '◀ ▶ 10 s   ▲ 💬   ▼ ⏩   OK ⏯' + (has_vlc() ? '   hold OK: VLC' : '') }),
     };
+}
+
+function draw_film_bar({ time, progress, speed }, video, at) {
+    const duration = Number.isFinite(video.duration) ? video.duration : 0; // not known at first
+    const is_waiting = video.readyState < 3; // HAVE_FUTURE_DATA
+    const state = video.paused ? '⏸' : is_waiting ? '⏳' : '▶';
+    time.innerText = '{0} {1} / {2}'.format(state, format_time(at), format_time(duration));
+    progress.max = duration || 1;
+    progress.value = at;
+    speed.value = '⏩ {0}x'.format(video.playbackRate);
+    const is_music = !video.videoWidth;
+    video.parentNode.classList.toggle('awake', video.paused || is_music || video.error); // the bar stays
+}
+
+function hide_bar_when_idle(player) {
+    let timer;
+    const wake = () => {
+        player.classList.remove('idle');
+        clearTimeout(timer);
+        timer = setTimeout(() => player.classList.add('idle'), TV_BAR_VISIBLE_MS);
+    };
+    for (const event of ['mousemove', 'click', 'keydown', 'touchstart']) { player.addEventListener(event, wake); }
+    wake();
+}
+
+// For a key: press() at once, then hold() if it is still down after a while
+function press_or_hold(press, hold) {
+    let pressed_at; // undefined: hold() is done, or the key was already down when the film opened
+    return ({ repeat, timeStamp }) => {
+        if (!repeat) {
+            pressed_at = timeStamp;
+            press();
+        } else if (timeStamp - pressed_at > TV_HOLD_MS) {
+            pressed_at = undefined;
+            hold();
+        }
+    };
+}
+
+// Each time the film moves, the server has to send another part of it. So presses only move the time
+// that is shown, 3 times faster when the key is held, and the film goes there after the last one.
+function seeker_of(video, draw) {
+    let target, timer; // target: undefined when no key was pressed lately
+    const time = () => target === undefined ? video.currentTime : target;
+    const go = () => {
+        video.currentTime = target;
+        target = undefined;
+    };
+    const move = (seconds) => ({ repeat }) => {
+        target = Math.min(Math.max(time() + seconds * (repeat ? 3 : 1), 0), video.duration || 0);
+        clearTimeout(timer);
+        timer = setTimeout(go, TV_SEEK_AFTER_MS);
+        draw();
+    };
+    return { time, move };
 }
 
 function format_time(seconds) {
     return new Date(seconds * 1000).toISOString().slice(11, 19);
+}
+
+/* Remotes that move a cursor
+
+In the browser of a Hisense TV (VIDAA), the arrows move a cursor and the page does not get their keys. Here every move
+of the cursor becomes a press of that arrow, and a click becomes OK, wherever the cursor is.
+
+At an edge of the screen the cursor is stuck, but the page still sees that an arrow is pressed, in two ways:
+- The TV scrolls the page. For that, html.cursor makes it 3 screens wide and high (the content is fixed, it does not
+  move). It is always put back in the middle, so that the next press can scroll it again.
+- The cursor "moves" by 0. In a corner this could be one arrow or another, only the scrolling tells which one.
+*/
+
+var CURSOR_EDGE_PX = 10; // the cursor stops 8 pixels before the right and the bottom of the screen
+var CURSOR_RELEASED_MS = 150; // no move for that long: the key was released
+var CURSOR_REPEAT_MS = 250; // a held key is a press each time
+
+function setup_cursor_remote() {
+    const html = document.documentElement;
+    const press_arrow = arrow_presser();
+    const scroll_to_middle = () => { if (html.classList.contains('cursor')) { html.scrollTo(innerWidth, innerHeight); } };
+    let diagonal_moves = 0;
+
+    const listeners = {
+        mousemove(event) {
+            if (event.movementX && event.movementY) { // arrows cannot do that, a remote one points with can (LG)
+                diagonal_moves++;
+                if (diagonal_moves == 3) {
+                    for_each_listener('removeEventListener');
+                    setup_mouse();
+                }
+                return;
+            }
+            if (!html.classList.contains('cursor')) {
+                html.classList.add('cursor');
+                scroll_to_middle();
+                focus_on(document.activeElement);
+            }
+            press_arrow(arrow_of_move(event, innerWidth, innerHeight), event.timeStamp);
+        },
+        scroll(event) {
+            if (event.target != document) { return; }
+            press_arrow(arrow_towards(html.scrollLeft - innerWidth, html.scrollTop - innerHeight), event.timeStamp);
+            scroll_to_middle();
+        },
+        mousedown(event) {
+            event.preventDefault(); // would focus what is under the cursor
+        },
+        click(event) {
+            if (event.detail == 0) { return; } // not from the cursor: press() did it, or a form was sent with a key
+            event.preventDefault();
+            event.stopPropagation();
+            press('Enter');
+        },
+    };
+    const for_each_listener = (action) => {
+        for (const type in listeners) { document[action](type, listeners[type], true); }
+    };
+    for_each_listener('addEventListener');
+    window.addEventListener('resize', scroll_to_middle);
+}
+
+// The cursor moves many times during one press of an arrow
+function arrow_presser() {
+    let moved_at = -Infinity, pressed_at = -Infinity;
+    return (arrow, now) => {
+        if (!arrow) { return; }
+        const is_held = now - moved_at < CURSOR_RELEASED_MS;
+        moved_at = now;
+        if (is_held && now - pressed_at < CURSOR_REPEAT_MS) { return; }
+        pressed_at = now;
+        press(arrow, is_held);
+    };
+}
+
+function arrow_of_move({ movementX, movementY, clientX, clientY }, width, height) {
+    if (movementX || movementY) { return arrow_towards(movementX, movementY); }
+    const edge = (at, length) => at <= 0 ? -1 : at >= length - CURSOR_EDGE_PX ? 1 : 0;
+    const x = edge(clientX, width), y = edge(clientY, height);
+    const is_corner = x && y;
+    return is_corner ? undefined : arrow_towards(x, y);
+}
+
+function arrow_towards(x, y) {
+    if (Math.abs(x) >= 1) { return x > 0 ? 'ArrowRight' : 'ArrowLeft'; } // less than 1: a rounding of the browser
+    if (Math.abs(y) >= 1) { return y > 0 ? 'ArrowDown' : 'ArrowUp'; }
+}
+
+// Same as the key of a normal remote
+function press(key, repeat = false) {
+    const target = document.activeElement;
+    const is_default = target.dispatchEvent(new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true }));
+    if (is_default && key == 'Enter') { target.click(); } // the browser only does it for a real key
+}
+
+// With a mouse, the tile under the cursor gets the focus
+function setup_mouse() {
+    document.documentElement.classList.remove('cursor');
+    document.documentElement.classList.add('mouse');
+    document.addEventListener('mousemove', ({ target, movementX, movementY }) => {
+        const tile = target.closest('#ftbody a');
+        const has_moved = movementX || movementY; // or the page scrolled under it
+        if (tile && has_moved) { tile.focus({ preventScroll: true }); }
+    });
 }

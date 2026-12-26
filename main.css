@@ -74,25 +74,14 @@ html {
     object-fit: contain;
     pointer-events: none;
 }
-.player:fullscreen {
-    background: #000;
-}
-.player:fullscreen video, .player:fullscreen canvas {
+.player canvas[popover] { /* over the video in full screen */
+    position: fixed;
     width: 100%;
     height: 100%;
-}
-.player:fullscreen input {
-    position: fixed;
-    top: 10px;
-    right: 10px;
-    font-size: 28px;
-    transition: opacity .3s;
-}
-.player:fullscreen input[title="full screen"] {
-    top: 70px;
-}
-.player.idle:fullscreen input {
-    opacity: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
 }
 /* Table */
 table, .form, form {
@@ -248,7 +237,10 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
 }
 .tv.cursor body {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     overflow: hidden;
 }
 .tv, .tv * {
@@ -262,9 +254,11 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
 }
 .tv nav {
     display: flex;
-    gap: .6rem;
     margin: 0 5rem 1rem .5rem;
     font-size: 1.3rem;
+}
+.tv nav * {
+    margin-right: .6rem;
 }
 .tv nav * + *:before {
     content: '› ';
@@ -278,7 +272,7 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     font-size: 1rem;
 }
 .tv #menu input:not([title=login]):not([title=logout]):not([title='TV mode']), .tv #username, .tv #status,
-.tv thead, .tv td:not(:first-child), .tv input[title='full screen'] {
+.tv thead, .tv td:not(:first-child), .tv input[title='play in VLC'] {
     display: none;
 }
 .tv #auth_form input { /* one below the other, for the arrows */
@@ -408,7 +402,4 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
 }
 .tv .player.idle:not(.awake) .tv_bar {
     opacity: 0;
-}
-.tv .player.awake input {
-    opacity: 1;
 }

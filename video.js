@@ -1,54 +1,67 @@
 /* Films: the player, its subtitles and the previews. Loaded with main.js, which has el(), dom(), file_ext()... */
 
-var PLAYER_BUTTONS_VISIBLE_MS = 3000;
 var SUBTITLES_READ_AHEAD_SECONDS = 60;
 var SUBTITLES_INSIDE = {
     mkv: mkv_subtitles, webm: mkv_subtitles,
     mp4: mp4_subtitles, m4v: mp4_subtitles, mov: mp4_subtitles,
 };
 
-function open_film(player) {
+// on_choice gets the name of the subtitles, next() of what it returns chooses others
+function open_film(player, on_choice) {
     if (player.dataset.opened) { return; }
     player.dataset.opened = 'yes';
-    hide_buttons_when_idle(player);
 
     const film = player.dataset.film;
     const video = player.querySelector('video');
     const canvas = el('canvas', { width: 0 });
     video.after(canvas);
-    const subtitles = subtitle_choice(video, player.querySelector('input[title="subtitles"]'), (picture) => draw_picture(canvas, video, picture));
+    const subtitles = subtitle_choice(video, (picture) => draw_picture(canvas, video, picture), on_choice);
+    video.addEventListener('fullscreenchange', () => show_over(video, canvas));
     const files = [...dom('#ftbody tr')].map((tr) => tr.cells[0].dataset.sort);
     for (const { file, label } of srt_files_of(film, files)) { subtitles.add_file(label, fetch_srt(file)); }
-    SUBTITLES_INSIDE[file_ext(film)]?.(range_reader(film)).then(subtitles.set_inside).catch(log_failure(film));
+    const subtitles_of = SUBTITLES_INSIDE[file_ext(film)];
+    if (subtitles_of) { subtitles_of(range_reader(film)).then(subtitles.set_inside).catch(log_failure(film)); }
+    return subtitles;
 }
 
-// the player and not the video alone: its buttons would not be on screen
-function toggle_fullscreen(player) {
-    return document.fullscreenElement ? document.exitFullscreen() : player.requestFullscreen();
+// shortcut: in full screen only a popover can be over the video, browsers from before 2024 show no picture subtitles there
+function show_over(video, canvas) {
+    const is_full = document.fullscreenElement == video && canvas.showPopover;
+    canvas.popover = is_full ? 'manual' : null;
+    if (is_full) { canvas.showPopover(); }
 }
 
-function hide_buttons_when_idle(player) {
-    let timer;
-    const wake = () => {
-        player.classList.remove('idle');
-        clearTimeout(timer);
-        timer = setTimeout(() => player.classList.add('idle'), PLAYER_BUTTONS_VISIBLE_MS);
-    };
-    for (const event of ['mousemove', 'click', 'keydown', 'touchstart']) { player.addEventListener(event, wake); }
-    wake();
+function play_in_vlc(link) {
+    const href = vlc_link(new URL(encodeURIComponent(link), document.location.href), navigator);
+    el('a', { href, ...(href.startsWith('data:') ? { download: link + '.m3u' } : {}) }).click();
 }
 
-// The button goes through the subtitles read here (.srt files, then inside the film), then the
+// shortcut: VLC is not logged in and only plays what needs no login; links signed by nginx would do for the rest
+function vlc_link({ href, host, pathname, protocol }, { userAgent }) {
+    return userAgent.includes('Android')
+        ? `intent://${host}${pathname}#Intent;scheme=${protocol.slice(0, -1)};package=org.videolan.vlc;type=video/*;end`
+        : 'data:audio/x-mpegurl,' + encodeURIComponent(`#EXTM3U\n${href}\n`); // a playlist, a computer opens it with VLC
+}
+
+// next() goes through the subtitles read here (.srt files, then inside the film), then the
 // ones only the browser may be able to show (it lists them on some TVs), then none.
-function subtitle_choice(video, button, show_picture) {
+function subtitle_choice(video, show_picture, on_choice = () => {}) {
     const read_here = new Map(); // text track -> loads its lines around the current time
     let inside = []; // the subtitle tracks of the film
     let chosen; // undefined: nothing chosen yet, null: no subtitles
 
     const from_browser = () => [...video.textTracks].filter((track) => !read_here.has(track));
-    const choices = () => [...read_here.keys(), ...from_browser().filter((_, i) => !inside[i]?.is_readable)];
-    const load = () => read_here.get(chosen)?.();
-    const draw = () => show_picture([...chosen?.activeCues ?? []].pop()?.picture?.());
+    const choices = () => [...read_here.keys(), ...from_browser().filter((_, i) => !(inside[i] || {}).is_readable)];
+    const load = () => { if (read_here.has(chosen)) { read_here.get(chosen)(); } };
+    const draw = () => {
+        const cue = [...(chosen && chosen.activeCues || [])].pop();
+        show_picture(cue && cue.picture && cue.picture());
+    };
+    const update = () => {
+        load();
+        draw();
+        on_choice(chosen ? chosen.label || chosen.language || '?' : '-');
+    };
     const show = () => {
         if (chosen !== null && !choices().includes(chosen)) { chosen = choices()[0]; }
         for (const track of from_browser()) {
@@ -57,9 +70,7 @@ function subtitle_choice(video, button, show_picture) {
         }
         for (const track of read_here.keys()) { track.mode = 'disabled'; }
         if (chosen) { chosen.mode = 'showing'; }
-        load();
-        draw();
-        button.value = '💬 {0}'.format(chosen ? chosen.label || chosen.language || '?' : '-');
+        update();
     };
     const add = (label, loader_of) => {
         const track = video.addTextTrack('subtitles', label);
@@ -67,17 +78,23 @@ function subtitle_choice(video, button, show_picture) {
         read_here.set(track, loader_of(track));
         return track;
     };
-    button.onclick = () => {
-        const all = [...choices(), null];
-        chosen = all[(all.indexOf(chosen) + 1) % all.length];
-        show();
-    };
     video.addEventListener('timeupdate', load);
     video.addEventListener('playing', show);
     video.textTracks.addEventListener('addtrack', show);
+    video.textTracks.addEventListener('change', () => { // chosen in the menu of the video
+        const showing = [...video.textTracks].find(({ mode }) => mode == 'showing') || null;
+        if (!video.controls || !chosen && !showing || chosen == showing) { return; }
+        chosen = showing;
+        update();
+    });
     show();
 
     return {
+        next() {
+            const all = [...choices(), null];
+            chosen = all[(all.indexOf(chosen) + 1) % all.length];
+            show();
+        },
         add_file(label, lines) { // lines: a promise
             const track = add(label, () => () => {});
             show();
@@ -125,7 +142,7 @@ function range_reader(link) {
     return async (at, size) => {
         const response = await fetch(encodeURIComponent(link), { headers: { Range: 'bytes={0}-{1}'.format(at, at + size - 1) } });
         if (response.status != 206) {
-            response.body?.cancel(); // would be the whole file
+            if (response.body) { response.body.cancel(); } // would be the whole file
             throw new Error('no partial content ({0})'.format(response.status));
         }
         return new Uint8Array(await response.arrayBuffer());
@@ -151,7 +168,7 @@ async function fetch_srt(link) {
 function decode_text(bytes) {
     const utf16 = { 0xFEFF: 'utf-16be', 0xFFFE: 'utf-16le' }[number_at(bytes, 0, 2)];
     try {
-        return new TextDecoder(utf16 ?? 'utf-8', { fatal: true }).decode(bytes);
+        return new TextDecoder(utf16 || 'utf-8', { fatal: true }).decode(bytes);
     } catch {
         return new TextDecoder('windows-1252').decode(bytes);
     }
@@ -195,11 +212,11 @@ function webm_text(cue) {
 
 // these take undefined, for an optional part that is not there
 function number_of(bytes) {
-    return bytes?.reduce((total, byte) => total * 256 + byte, 0);
+    return bytes && bytes.reduce((total, byte) => total * 256 + byte, 0);
 }
 
 function number_at(bytes, at, size = 4) {
-    return number_of(bytes?.subarray(at, at + size));
+    return number_of(bytes && bytes.subarray(at, at + size));
 }
 
 function utf8(bytes) {
@@ -239,7 +256,7 @@ var MKV_PICTURE_OF_CODEC = { 'S_HDMV/PGS': pgs_picture, 'S_VOBSUB': vobsub_pictu
 async function mkv_subtitles(read) {
     const index = await mkv_read_index(read);
     if (!index) { return []; }
-    const tick = (number_of(mkv_child(index.info, MKV_ID.timestamp_scale)) ?? MKV_DEFAULT_SCALE) / 1e9; // in seconds
+    const tick = (number_of(mkv_child(index.info, MKV_ID.timestamp_scale)) || MKV_DEFAULT_SCALE) / 1e9; // in seconds
     const tracks = mkv_children(index.tracks, MKV_ID.track)
         .filter((entry) => number_of(mkv_child(entry, MKV_ID.track_type)) == MKV_SUBTITLE_TRACK)
         .map(mkv_describe_track);
@@ -255,14 +272,14 @@ async function mkv_subtitles(read) {
             const line = { start, end: end_after(number_of(mkv_child(place, MKV_ID.cue_duration))) };
             line.read = async () => {
                 const { ticks, ...content } = await mkv_read_line(read, cluster, relative, track);
-                return { start, end: end_after(ticks) ?? line.end, ...content };
+                return { start, end: end_after(ticks) || line.end, ...content };
             };
             track.lines.push(line);
         }
     }
     for (const { lines, is_pictures } of tracks) {
         // a picture stays until the next one, which may be empty
-        lines.forEach((line, i) => { line.end = line.end ?? (is_pictures && lines[i + 1]?.start || line.start + MKV_DEFAULT_LINE_SECONDS); });
+        lines.forEach((line, i) => { line.end = line.end || (is_pictures && lines[i + 1] && lines[i + 1].start || line.start + MKV_DEFAULT_LINE_SECONDS); });
     }
     return tracks.map(({ label, lines }) => ({ label, lines, is_readable: lines.length > 0 }));
 }
@@ -289,7 +306,7 @@ async function mkv_read_element(read, at) {
 // decode is missing when the kind of subtitles is not known here, or encrypted
 function mkv_describe_track(entry) {
     const number = number_of(mkv_child(entry, MKV_ID.track_number));
-    const language = utf8(mkv_child(entry, MKV_ID.language)) ?? 'eng'; // the default of the format
+    const language = utf8(mkv_child(entry, MKV_ID.language)) || 'eng'; // the default of the format
     const codec = utf8(mkv_child(entry, MKV_ID.codec));
     const header = utf8(mkv_child(entry, MKV_ID.codec_private));
     const encoding = mkv_child(mkv_child(entry, MKV_ID.encodings), MKV_ID.encoding);
@@ -415,7 +432,7 @@ async function mp4_read_moov(read) {
 }
 
 function mp4_time_scale(header) {
-    return number_at(header, header?.[0] ? 20 : 12);
+    return number_at(header, header && header[0] ? 20 : 12);
 }
 
 // 3 letters of 5 bits; .mov may have a number instead
@@ -425,10 +442,10 @@ function mp4_language(mdhd) {
 }
 
 // in seconds: the track may start after the film, or skip its own start
-function mp4_delay(elst, movie_scale, scale) {
-    const size = elst?.[0] ? 8 : 4;
+function mp4_delay(elst = [], movie_scale, scale) {
+    const size = elst[0] ? 8 : 4;
     let delay = 0;
-    for (let at = 8; at < elst?.length; at += 2 * size + 4) {
+    for (let at = 8; at < elst.length; at += 2 * size + 4) {
         const is_empty = elst[at + size] == 0xFF; // -1
         if (!is_empty) { return delay - number_at(elst, at + size, size) / scale; }
         delay += number_at(elst, at, size) / movie_scale;
@@ -447,7 +464,7 @@ function mp4_samples(stbl) {
     [...table('stco'), ...table('co64', 8, 8)].forEach((at, chunk) => {
         if (runs[run + 3] == chunk + 1) { run += 3; }
         for (let left = runs[run + 1]; left > 0 && samples.length < count; left--) {
-            const size = same_size || sizes[samples.length], duration = durations.next().value ?? 0;
+            const size = same_size || sizes[samples.length], duration = durations.next().value || 0;
             samples.push({ at, size, time, duration });
             at += size;
             time += duration;
@@ -537,7 +554,7 @@ function pgs_picture(bytes) {
             colors[color] = pixel_of(y + 1.793 * r, y - 0.213 * b - 0.533 * r, y + 2.112 * b, alpha);
         }
         if (type == OBJECT && data[3] & 0x80) { objects[id] = { width: number_at(data, 7, 2), height: number_at(data, 9, 2), runs: [...data.subarray(11)] }; }
-        else if (type == OBJECT) { objects[id]?.runs.push(...data.subarray(4)); } // the rest of a big one
+        else if (type == OBJECT && objects[id]) { objects[id].runs.push(...data.subarray(4)); } // the rest of a big one
     }
     const parts = [];
     for (let i = 11; i < screen.length; i += screen[i + 3] & 0x80 ? 16 : 8) {
@@ -655,7 +672,7 @@ async function film_frame(link) {
             video.addEventListener('error', () => reject(new Error('cannot be played here')));
             video.src = url;
         });
-        return small_picture(video, () => video) ?? small_picture(video, webgl_copy) ?? await Promise.reject(new Error('a blank frame'));
+        return small_picture(video, () => video) || small_picture(video, webgl_copy) || await Promise.reject(new Error('a blank frame'));
     } finally {
         video.removeAttribute('src');
         video.load(); // frees the decoder, a TV may have only one
@@ -681,7 +698,8 @@ function webgl_copy(video) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-    gl.getExtension('WEBGL_lose_context')?.loseContext(); // a page may only have a few
+    const context = gl.getExtension('WEBGL_lose_context');
+    if (context) { context.loseContext(); } // a page may only have a few
     return canvas_of(width, height, pixels);
 }
 
@@ -695,7 +713,7 @@ function at_a_tenth(list) {
 }
 
 async function mkv_frame(read) {
-    const { head, start, info, tracks, cues } = await mkv_read_index(read) ?? {};
+    const { head, start, info, tracks, cues } = await mkv_read_index(read) || {};
     const video = mkv_children(tracks, MKV_ID.track).find((entry) => number_of(mkv_child(entry, MKV_ID.track_type)) == MKV_VIDEO_TRACK);
     const number = number_of(mkv_child(video, MKV_ID.track_number));
     const place = at_a_tenth(mkv_children(cues, MKV_ID.cue_point).flatMap((cue) => mkv_children(cue, MKV_ID.cue_positions))
@@ -703,8 +721,8 @@ async function mkv_frame(read) {
     if (!place) { throw new Error('no index'); }
     const cluster_at = start + number_of(mkv_child(place, MKV_ID.cue_cluster));
     const [cluster] = mkv_elements(await read(cluster_at, MKV_CLUSTER_START_BYTES));
-    const relative = number_of(mkv_child(place, MKV_ID.cue_relative)) // old films do not have it
-        ?? [...mkv_elements(cluster.data)].find((element) => mkv_block(element).track == number).at;
+    let relative = number_of(mkv_child(place, MKV_ID.cue_relative));
+    if (relative === undefined) { relative = [...mkv_elements(cluster.data)].find((element) => mkv_block(element).track == number).at; } // an old film
     const { payload } = mkv_block(await mkv_read_whole(read, cluster_at + cluster.start + relative));
     const KEY_FRAME = 0x80;
     return joined(head, mkv_write(MKV_ID.segment,
@@ -727,7 +745,7 @@ async function mp4_frame(read) {
     const key_frames = numbers(mp4_child(stbl, 'stss'), 8); // from 1; all of them when there is no list
     const frame = key_frames.length ? samples[at_a_tenth(key_frames) - 1] : at_a_tenth(samples);
     if (!frame) { throw new Error('no index'); }
-    const copy = (from, ...ids) => joined(...ids.map((id) => mp4_write(id, mp4_child(from, id) ?? [])));
+    const copy = (from, ...ids) => joined(...ids.map((id) => mp4_write(id, mp4_child(from, id) || [])));
     const table = (id, ...values) => mp4_write(id, ...[0, ...values].map(bytes_of_number));
     const start = joined(mp4_write('ftyp', new TextEncoder().encode('isom\0\0\0\0isom')), mp4_write('mdat', await read(frame.at, frame.size)));
     return joined(start, mp4_write('moov', copy(moov, 'mvhd'), mp4_write('trak', copy(trak, 'tkhd'), mp4_write('mdia', copy(mdia, 'mdhd', 'hdlr'),

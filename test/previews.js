@@ -9,7 +9,7 @@ function previews_tests() {
     const with_globals = async (fakes, use) => {
         const originals = Object.keys(fakes).map((name) => [name, globalThis[name]]);
         Object.assign(globalThis, fakes);
-        try { await use(); } finally { Object.assign(globalThis, Object.fromEntries(originals)); }
+        try { await use(); } finally { for (const [name, original] of originals) { globalThis[name] = original; } }
     };
     const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -128,7 +128,7 @@ function previews_tests() {
             const video = {
                 videoWidth: 1920, videoHeight: 800, ...size,
                 addEventListener: (name, listener) => { listeners[name] = listener; },
-                set src(link) { log.push('open'); Promise.resolve().then(() => listeners[on_src]?.()); },
+                set src(link) { log.push('open'); Promise.resolve().then(() => (listeners[on_src] || (() => {}))()); },
                 removeAttribute: (name) => log.push('no ' + name), load: () => log.push('stop'),
             };
             const canvas = (props) => ({ ...props, toDataURL: () => 'data:', getContext: () => ({
@@ -152,7 +152,7 @@ function previews_tests() {
             await assert.rejects(film_frame('a.mkv'), /a blank frame/);
             assert.equal(log[log.length - 1], 'stop');
         }));
-        QUnit[document.createElement('canvas').getContext?.('webgl') ? 'test' : 'skip']('webgl_copy, a real one', function(assert) { // in a browser with WebGL
+        QUnit[document.createElement('canvas').getContext && document.createElement('canvas').getContext('webgl') ? 'test' : 'skip']('webgl_copy, a real one', function(assert) { // in a browser with WebGL
             const source = el('canvas', { width: 3, height: 2 }), context = source.getContext('2d');
             const COLORS = ['#ff0000', '#00ff00', '#0000ff', '#ffffff', '#000000', '#ffff00'];
             COLORS.forEach((color, i) => { context.fillStyle = color; context.fillRect(i % 3, i / 3 | 0, 1, 1); });
