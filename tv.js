@@ -1,6 +1,6 @@
 /* The pages on a TV: tiles and a player, used with the arrows, OK and Back of a remote. Loaded after main.js and video.js */
 
-var TV_KEY = 'ngxp tv'; // localStorage: 'yes' or 'no', once chosen with the 🛋️ or 📺 button
+var TV_KEY = 'ngxp tv'; // localStorage: 'yes' or 'no', once chosen with the 🛋️ button
 var TV_LAST_TILE_KEY = 'ngxp tv last tile '; // sessionStorage, one for each directory
 var TV_SPEEDS = [1, 1.25, 1.5, 2];
 var TV_BAR_VISIBLE_MS = 3000;
@@ -20,7 +20,7 @@ function toggle_tv() {
 
 function setup_tv() {
     const is_real_tv = is_tv(navigator, matchMedia('(any-hover: hover)').matches);
-    // having no mouse is only a hint: the 📺 button stays, to leave these pages on a computer
+    // having no mouse is only a hint: the 🛋️ button stays, to leave these pages on a computer
     dom('#menu input[title="TV mode"]')[0].classList.toggle('hide', is_tv(navigator, true));
     const is_wanted = localStorage.getItem(TV_KEY) || (is_real_tv ? 'yes' : 'no');
     if (is_wanted == 'no') { return; }

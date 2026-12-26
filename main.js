@@ -235,8 +235,7 @@ function files_stats_auto_sort(fpre_cnt, fext_cnt, fcount) {
     } else if (vids == 1 && ((fcount < 6) || (getcnt(['nfo']) > 0))) {
         uitype = 'tvshow_episode';
     }
-    var has_media = (vids + imgs + audios) > 0;
-    return [uitype, has_media];
+    return uitype;
 }
 
 function setup_files() {
@@ -280,15 +279,12 @@ function setup_files() {
         'media_season': () => sort_table(dom('#fthead'), dom('#ftbody'), 0, false), // sort by name
         'default': () => sort_table(dom('#fthead'), dom('#ftbody'), 2, true), // default sort by date
     };
-    var [uitype, has_media] = files_stats_auto_sort(fpre_cnt, fext_cnt, fcount);
+    var uitype = files_stats_auto_sort(fpre_cnt, fext_cnt, fcount);
     console.log("ui type: {0}".format(uitype));
     uitype_func[uitype]();
 
     if (fcount > 0) {
         menu_has_files();
-    }
-    if (has_media) {
-        menu_has_media();
     }
     var wgetcode = el('div', { id: 'wget_code' }, [
         el('code', { innerText: "wget -r -c -nH --no-parent --reject 'index.html*' '{0}'".format(document.location) }) // TODO wget add cookie if logged in
@@ -381,9 +377,8 @@ function setup_menu() {
         el('input', { type: 'button', value: "💾", title: 'bulk download/upload' }, [], { 'class': 'hide', 'onclick': 'menu_toggle(event, "wget_code");' }),
         el('input', { type: 'button', value: "🔐", title: 'login' }, [], { 'class': 'hide', 'onclick': 'menu_toggle(event, "auth_form");' }),
         el('input', { type: 'button', value: "📤", title: 'upload' }, [], { 'class': 'hide', 'onclick': 'menu_toggle(event, "upload_form");' }),
-        el('input', { type: 'button', value: "🛋️", title: 'media mode' }, [], { 'class': 'hide', 'onclick': 'toggle_tv();' }),
         el('input', { type: 'button', value: "🧪", title: 'unit test page' }, [], { 'class': 'hide' }),
-        el('input', { type: 'button', value: "📺", title: 'TV mode' }, [], { 'onclick': 'toggle_tv();' }),
+        el('input', { type: 'button', value: "🛋️", title: 'TV mode' }, [], { 'onclick': 'toggle_tv();' }),
         el('span', { id: 'username', innerText: user }),
         el('span', { id: 'status', innerText: status }),
 
@@ -409,14 +404,10 @@ function menu_has_upload(disable) {
     menu.children[2].classList.remove('hide');
     menu.children[2].disabled = disable;
 }
-function menu_has_media() {
-    var menu = dom('#menu')[0];
-    menu.children[3].classList.remove('hide');
-}
 function menu_has_test(location) {
     var menu = dom('#menu')[0];
-    menu.children[4].onclick = () => { window.location.href="{0}".format(location) };
-    menu.children[4].classList.remove('hide');
+    menu.children[3].onclick = () => { window.location.href="{0}".format(location) };
+    menu.children[3].classList.remove('hide');
 }
 
 function menu_need_auth() {
