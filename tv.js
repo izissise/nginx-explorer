@@ -2,8 +2,6 @@
 
 var TV_KEY = 'ngxp tv'; // localStorage: 'yes' or 'no', once chosen with the 📺 button
 var TV_LAST_TILE_KEY = 'ngxp tv last tile '; // sessionStorage, one for each directory
-var TV_SOUNDS = ['mp3', 'wav', 'ogg', 'aac', 'flac'];
-var TV_IMAGES = ['gif', 'png', 'jpeg', 'jpg', 'bmp', 'webp'];
 var TV_SPEEDS = [1, 1.25, 1.5, 2];
 var TV_BAR_VISIBLE_MS = 3000;
 var TV_HOLD_MS = 1000;
@@ -183,7 +181,7 @@ function on_tile_click(event) {
     if (!tile) { return; }
     const { link } = tile.dataset, ext = file_ext(link);
     sessionStorage.setItem(TV_LAST_TILE_KEY + document.location.pathname, link);
-    if (TV_IMAGES.includes(ext)) {
+    if (IMAGE_EXTENSIONS.includes(ext)) {
         event.preventDefault();
         open_image_on_tv(tile);
     } else if (is_playable(tile)) {
@@ -193,7 +191,7 @@ function on_tile_click(event) {
 }
 
 function is_playable({ dataset }) {
-    return [...FILM_EXTENSIONS, ...TV_SOUNDS].includes(file_ext(dataset.link));
+    return [...FILM_EXTENSIONS, ...SOUND_EXTENSIONS].includes(file_ext(dataset.link));
 }
 
 // Shows an element over the whole page until Back. `keys` replaces what the remote does meanwhile,
@@ -217,7 +215,7 @@ function open_screen(screen, keys, on_close) {
 }
 
 function open_image_on_tv(tile) {
-    const images = tiles().filter(({ dataset }) => TV_IMAGES.includes(file_ext(dataset.link)));
+    const images = tiles().filter(({ dataset }) => IMAGE_EXTENSIONS.includes(file_ext(dataset.link)));
     const img = el('img');
     let current = images.indexOf(tile);
     const show = (index) => {
@@ -289,8 +287,7 @@ function open_film_on_tv(tile) {
     }), () => {
         clearInterval(timer);
         video.pause();
-        player.querySelector('source').remove();
-        video.load(); // without a source: stops the download and frees the decoder, a TV may have only one
+        close_video(video);
         return tile_after;
     });
     video.addEventListener('ended', () => {
@@ -317,7 +314,7 @@ function has_vlc() {
 
 // shortcut: a Hisense TV plays files at 2x whatever is asked above 1x; it has all speeds with MediaSource, for films rewritten as fragmented mp4
 function tv_speeds() {
-    return document.documentElement.classList.contains('hisense') ? [1, 2] : TV_SPEEDS;
+    return is_hisense() ? [1, 2] : TV_SPEEDS;
 }
 
 function film_bar(link) {
@@ -489,7 +486,7 @@ function setup_tile_film() {
     let video, timer;
     document.addEventListener('focusin', ({ target }) => {
         clearTimeout(timer);
-        if (video) { video.removeAttribute('src'); video.load(); video.remove(); } // frees the decoder
+        if (video) { close_video(video); video.remove(); }
         const icon = target.querySelector('.preview');
         timer = icon && setTimeout(() => {
             if (!icon.src.startsWith('data:')) { video = tile_film(target.dataset.link, icon); }

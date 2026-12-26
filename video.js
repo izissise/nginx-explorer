@@ -3,10 +3,8 @@
 var SUBTITLES_READ_AHEAD_SECONDS = 60;
 var PLACE_KEY = 'ngxp place '; // localStorage, one for each film that was not seen to its end
 var PLACE_EVERY_SECONDS = 5;
-var SUBTITLES_INSIDE = {
-    mkv: mkv_subtitles, webm: mkv_subtitles,
-    mp4: mp4_subtitles, m4v: mp4_subtitles, mov: mp4_subtitles,
-};
+var MKV = { subtitles: mkv_subtitles, frame: mkv_frame, parts: mkv_parts }, MP4 = { subtitles: mp4_subtitles, frame: mp4_frame, parts: mp4_parts };
+var FORMATS = { mkv: MKV, webm: MKV, mp4: MP4, m4v: MP4, mov: MP4 }; // the films that can be read here
 
 // on_choice gets the name of the subtitles, next(1) and next(-1) of what it returns choose others
 function open_film(player, on_choice) {
@@ -22,8 +20,8 @@ function open_film(player, on_choice) {
     if (FILM_EXTENSIONS.includes(file_ext(film))) { keep_place(video, PLACE_KEY + document.location.pathname + film); } // not for music
     const files = [...dom('#ftbody tr')].map((tr) => tr.cells[0].dataset.sort);
     for (const { file, label } of srt_files_of(film, files)) { subtitles.add_file(label, fetch_srt(file)); }
-    const subtitles_of = SUBTITLES_INSIDE[file_ext(film)];
-    if (subtitles_of) { subtitles_of(range_reader(film)).then(subtitles.set_inside).catch(log_failure(film)); }
+    const format = FORMATS[file_ext(film)];
+    if (format) { format.subtitles(range_reader(film)).then(subtitles.set_inside).catch(log_failure(film)); }
     return subtitles;
 }
 
@@ -273,20 +271,20 @@ var MKV_PICTURE_OF_CODEC = { 'S_HDMV/PGS': pgs_picture, 'S_VOBSUB': vobsub_pictu
 async function mkv_subtitles(read) {
     const index = await mkv_read_index(read);
     if (!index) { return []; }
-    const tick = (number_of(mkv_child(index.info, MKV_ID.timestamp_scale)) || MKV_DEFAULT_SCALE) / 1e9; // in seconds
-    const tracks = mkv_children(index.tracks, MKV_ID.track)
-        .filter((entry) => number_of(mkv_child(entry, MKV_ID.track_type)) == MKV_SUBTITLE_TRACK)
+    const tick = (mkv_uint(index.info, 'timestamp_scale') || MKV_DEFAULT_SCALE) / 1e9; // in seconds
+    const tracks = mkv_children(index.tracks, 'track')
+        .filter((entry) => mkv_uint(entry, 'track_type') == MKV_SUBTITLE_TRACK)
         .map(mkv_describe_track);
     const by_number = new Map(tracks.filter((track) => track.decode).map((track) => [track.number, track]));
-    for (const cue of mkv_children(index.cues, MKV_ID.cue_point)) {
-        const start = number_of(mkv_child(cue, MKV_ID.cue_time)) * tick;
-        for (const place of mkv_children(cue, MKV_ID.cue_positions)) {
-            const track = by_number.get(number_of(mkv_child(place, MKV_ID.cue_track)));
-            const relative = number_of(mkv_child(place, MKV_ID.cue_relative));
+    for (const cue of mkv_children(index.cues, 'cue_point')) {
+        const start = mkv_uint(cue, 'cue_time') * tick;
+        for (const place of mkv_children(cue, 'cue_positions')) {
+            const track = by_number.get(mkv_uint(place, 'cue_track'));
+            const relative = mkv_uint(place, 'cue_relative');
             if (!track || relative === undefined) { continue; }
-            const cluster = index.start + number_of(mkv_child(place, MKV_ID.cue_cluster));
+            const cluster = index.start + mkv_uint(place, 'cue_cluster');
             const end_after = (ticks) => ticks ? start + ticks * tick : undefined;
-            const line = { start, end: end_after(number_of(mkv_child(place, MKV_ID.cue_duration))) };
+            const line = { start, end: end_after(mkv_uint(place, 'cue_duration')) };
             line.read = async () => {
                 const { ticks, ...content } = await mkv_read_line(read, cluster, relative, track);
                 return { start, end: end_after(ticks) || line.end, ...content };
@@ -306,34 +304,29 @@ async function mkv_read_index(read) {
     const segment = [...mkv_elements(start)].find((element) => element.id == MKV_ID.segment);
     if (!segment) { return null; }
     const position = new Map([...mkv_elements(segment.data)].map((element) => [element.id, element.at]));
-    for (const seek of mkv_children(mkv_child(segment.data, MKV_ID.seek_head), MKV_ID.seek)) {
-        position.set(number_of(mkv_child(seek, MKV_ID.seek_id)), number_of(mkv_child(seek, MKV_ID.seek_position)));
+    for (const seek of mkv_children(mkv_child(segment.data, 'seek_head'), 'seek')) {
+        position.set(mkv_uint(seek, 'seek_id'), mkv_uint(seek, 'seek_position'));
     }
     const parts = [MKV_ID.info, MKV_ID.tracks, MKV_ID.cues];
     if (!parts.every((id) => position.has(id))) { return null; }
-    const [info, tracks, cues] = await Promise.all(parts.map((id) => mkv_read_element(read, segment.start + position.get(id))));
+    const [info, tracks, cues] = (await Promise.all(parts.map((id) => mkv_read_whole(read, segment.start + position.get(id), MKV_HEADER_MAX_BYTES)))).map(({ data }) => data);
     return { head: start.subarray(0, segment.at), start: segment.start, info, tracks, cues };
-}
-
-async function mkv_read_element(read, at) {
-    const [header] = mkv_elements(await read(at, MKV_HEADER_MAX_BYTES));
-    return read(at + header.start, header.size);
 }
 
 // decode is missing when the kind of subtitles is not known here, or encrypted
 function mkv_describe_track(entry) {
-    const number = number_of(mkv_child(entry, MKV_ID.track_number));
-    const language = utf8(mkv_child(entry, MKV_ID.language)) || 'eng'; // the default of the format
-    const codec = utf8(mkv_child(entry, MKV_ID.codec));
-    const header = utf8(mkv_child(entry, MKV_ID.codec_private));
-    const encoding = mkv_child(mkv_child(entry, MKV_ID.encodings), MKV_ID.encoding);
-    const compression = mkv_child(encoding, MKV_ID.compression);
-    const is_deflated = Boolean(compression) && !number_of(mkv_child(compression, MKV_ID.compression_algorithm));
+    const number = mkv_uint(entry, 'track_number');
+    const language = utf8(mkv_child(entry, 'language')) || 'eng'; // the default of the format
+    const codec = utf8(mkv_child(entry, 'codec'));
+    const header = utf8(mkv_child(entry, 'codec_private'));
+    const encoding = mkv_child(entry, 'encodings', 'encoding');
+    const compression = mkv_child(encoding, 'compression');
+    const is_deflated = Boolean(compression) && !mkv_uint(compression, 'compression_algorithm');
     const text_of = MKV_TEXT_OF_CODEC[codec], picture_of = MKV_PICTURE_OF_CODEC[codec];
     const decode = text_of ? (bytes) => ({ text: text_of(utf8(bytes)) }) : picture_of && ((bytes) => ({ picture: () => picture_of(bytes, header) }));
     return {
         number,
-        label: track_label(language, utf8(mkv_child(entry, MKV_ID.name)), number),
+        label: track_label(language, utf8(mkv_child(entry, 'name')), number),
         is_deflated,
         is_pictures: Boolean(picture_of),
         decode: !encoding || is_deflated ? decode : undefined,
@@ -350,20 +343,20 @@ async function mkv_read_line(read, cluster_at, relative, track) {
     };
 }
 
-async function mkv_read_whole(read, at) {
-    const [element] = mkv_elements(await read(at, MKV_LINE_BYTES));
+async function mkv_read_whole(read, at, first_bytes = MKV_LINE_BYTES) {
+    const [element] = mkv_elements(await read(at, first_bytes));
     return element.data.length < element.size ? mkv_elements(await read(at, element.start + element.size)).next().value : element;
 }
 
 // a block is alone, or in a group with its duration
 function mkv_block({ id, data }) {
-    const block = id == MKV_ID.block_group ? mkv_child(data, MKV_ID.block) : id == MKV_ID.simple_block ? data : undefined;
+    const block = id == MKV_ID.block_group ? mkv_child(data, 'block') : id == MKV_ID.simple_block ? data : undefined;
     if (!block) { return {}; }
     const track = mkv_number(block, 0, false);
     return {
         track: track.value,
         payload: block.subarray(track.length + 3), // after the track, the time and the flags
-        ticks: block == data ? undefined : number_of(mkv_child(data, MKV_ID.block_duration)),
+        ticks: block == data ? undefined : mkv_uint(data, 'block_duration'),
     };
 }
 
@@ -393,12 +386,16 @@ function* mkv_elements(bytes) {
     }
 }
 
-function mkv_children(bytes, id) {
-    return bytes ? [...mkv_elements(bytes)].filter((element) => element.id == id).map((element) => element.data) : [];
+function mkv_children(bytes, name) {
+    return bytes ? [...mkv_elements(bytes)].filter((element) => element.id == MKV_ID[name]).map((element) => element.data) : [];
 }
 
-function mkv_child(bytes, id) {
-    return mkv_children(bytes, id)[0];
+function mkv_child(bytes, ...path) {
+    return path.reduce((data, name) => mkv_children(data, name)[0], bytes);
+}
+
+function mkv_uint(bytes, ...path) {
+    return number_of(mkv_child(bytes, ...path));
 }
 
 /* .mp4, .m4v, .mov */
@@ -637,10 +634,6 @@ var PREVIEW_WIDTH = 240;
 var PREVIEW_TIMEOUT_MS = 20000;
 var PREVIEW_KEY = 'ngxp preview ';
 var MKV_CLUSTER_START_BYTES = 65536; // enough to find its first key frame
-var FRAME_INSIDE = {
-    mkv: mkv_frame, webm: mkv_frame,
-    mp4: mp4_frame, m4v: mp4_frame, mov: mp4_frame,
-};
 
 // Asks the server as little as possible: once per film, only the ones on screen, one at a time, none while a film is open
 function setup_previews(rows, uitype) {
@@ -684,10 +677,10 @@ function is_hisense() {
 }
 
 async function film_frame(link) {
-    const frame_of = FRAME_INSIDE[file_ext(link)];
-    if (!frame_of) { throw new Error('no preview of this format'); }
-    const film = await frame_of(range_reader(link));
-    return await (is_hisense() ? decoded_picture(film) : played_picture(film)) || Promise.reject(new Error('a blank frame'));
+    const format = FORMATS[file_ext(link)];
+    if (!format) { throw new Error('no preview of this format'); }
+    const film = await format.frame(range_reader(link));
+    return await (is_hisense() ? decoded_picture(format.parts(film)) : played_picture(film)) || Promise.reject(new Error('a blank frame'));
 }
 
 async function played_picture(film) {
@@ -703,16 +696,21 @@ async function played_picture(film) {
         const shape = video.videoHeight / video.videoWidth;
         return small_picture(video, shape) || small_picture(webgl_copy(video), shape);
     } finally {
-        video.removeAttribute('src');
-        video.load(); // frees the decoder, a TV may have only one
+        close_video(video);
         URL.revokeObjectURL(url);
     }
 }
 
+// stops the download and frees the decoder, a TV may have only one
+function close_video(video) {
+    video.removeAttribute('src');
+    video.innerHTML = ''; // <source>
+    video.load();
+}
+
 // Without <video>. Browsers have VideoDecoder on https pages only
 // shortcut: no H.265, a Hisense TV refuses it here; the selected tile shows these films
-async function decoded_picture(film) {
-    const { codec, description, data } = film[0] == MKV_FIRST_BYTE ? mkv_parts(film) : mp4_parts(film);
+async function decoded_picture({ codec, description, data }) {
     const config = /avc/i.test(codec)
         ? { codec: 'avc1.' + [...description.subarray(1, 4)].map((byte) => byte.toString(16).padStart(2, '0')).join(''), description }
         : { codec: CODEC_STRINGS[codec] || await Promise.reject(new Error('cannot decode ' + codec)) };
@@ -726,13 +724,12 @@ async function decoded_picture(film) {
 }
 
 // <format>_parts(film) gives what a decoder needs from the film of one frame that <format>_frame() made
-var MKV_FIRST_BYTE = 0x1A;
 var CODEC_STRINGS = { V_VP8: 'vp8', V_VP9: 'vp09.00.51.08', vp09: 'vp09.00.51.08', V_AV1: 'av01.0.13M.08', av01: 'av01.0.13M.08' };
 
 function mkv_parts(film) {
-    const segment = mkv_child(film, MKV_ID.segment), track = mkv_child(mkv_child(segment, MKV_ID.tracks), MKV_ID.track);
-    const block = [...mkv_elements(mkv_child(segment, MKV_ID.cluster))].find(({ id }) => id == MKV_ID.simple_block);
-    return { codec: utf8(mkv_child(track, MKV_ID.codec)), description: mkv_child(track, MKV_ID.codec_private), data: mkv_block(block).payload };
+    const segment = mkv_child(film, 'segment'), track = mkv_child(segment, 'tracks', 'track');
+    const block = [...mkv_elements(mkv_child(segment, 'cluster'))].find(({ id }) => id == MKV_ID.simple_block);
+    return { codec: utf8(mkv_child(track, 'codec')), description: mkv_child(track, 'codec_private'), data: mkv_block(block).payload };
 }
 
 function mp4_parts(film) {
@@ -777,14 +774,14 @@ function at_a_tenth(list) {
 
 async function mkv_frame(read) {
     const { head, start, info, tracks, cues } = await mkv_read_index(read) || {};
-    const video = mkv_children(tracks, MKV_ID.track).find((entry) => number_of(mkv_child(entry, MKV_ID.track_type)) == MKV_VIDEO_TRACK);
-    const number = number_of(mkv_child(video, MKV_ID.track_number));
-    const place = at_a_tenth(mkv_children(cues, MKV_ID.cue_point).flatMap((cue) => mkv_children(cue, MKV_ID.cue_positions))
-        .filter((place) => number_of(mkv_child(place, MKV_ID.cue_track)) == number));
+    const video = mkv_children(tracks, 'track').find((entry) => mkv_uint(entry, 'track_type') == MKV_VIDEO_TRACK);
+    const number = mkv_uint(video, 'track_number');
+    const place = at_a_tenth(mkv_children(cues, 'cue_point').flatMap((cue) => mkv_children(cue, 'cue_positions'))
+        .filter((place) => mkv_uint(place, 'cue_track') == number));
     if (!place) { throw new Error('no index'); }
-    const cluster_at = start + number_of(mkv_child(place, MKV_ID.cue_cluster));
+    const cluster_at = start + mkv_uint(place, 'cue_cluster');
     const [cluster] = mkv_elements(await read(cluster_at, MKV_CLUSTER_START_BYTES));
-    let relative = number_of(mkv_child(place, MKV_ID.cue_relative));
+    let relative = mkv_uint(place, 'cue_relative');
     if (relative === undefined) { relative = [...mkv_elements(cluster.data)].find((element) => mkv_block(element).track == number).at; } // an old film
     const { payload } = mkv_block(await mkv_read_whole(read, cluster_at + cluster.start + relative));
     const KEY_FRAME = 0x80;

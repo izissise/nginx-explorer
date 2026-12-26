@@ -287,9 +287,9 @@ function remote_tests() {
                 const holds = [0, 400, TV_HOLD_MS + 100, TV_HOLD_MS + 150].map((timeStamp, i) => { remote_keys.Enter({ repeat: i > 0, timeStamp }); return vlc.length; });
                 assert.deepEqual([...holds, ...vlc], navigator.userAgent.includes('Android') ? [0, 0, 1, 1, 'b.mkv'] : [0, 0, 0, 0], 'OK held: VLC, where there is one');
                 assert.ok(navigator.userAgent.includes('Android') == is_paused);
-                document.documentElement.classList.add('hisense');
+                globalThis.Hisense = {};
                 assert.deepEqual([1, 2].map(() => { press('ArrowDown'); return screen().querySelector('video').playbackRate; }), [2, 1], 'only the speeds this TV has');
-                document.documentElement.classList.remove('hisense');
+                delete globalThis.Hisense;
                 press('ColorF1Green'); press('Subtitle');
                 assert.deepEqual(subtitle_steps, [1, -1, 1], 'green: the one before');
                 for (const key of ['0', 'ColorF0Red']) {

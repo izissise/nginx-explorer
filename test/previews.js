@@ -154,7 +154,7 @@ function previews_tests() {
             }) });
             return with_globals({
                 el: (tag, props) => tag == 'video' ? video : canvas(props),
-                range_reader: (link) => link, webgl_copy: () => 'copy', FRAME_INSIDE: { mkv: async (read) => { log.push('read ' + read); return new Uint8Array(1); } },
+                range_reader: (link) => link, webgl_copy: () => 'copy', FORMATS: { mkv: { frame: async (read) => { log.push('read ' + read); return new Uint8Array(1); } } },
             }, () => use(log));
         };
         QUnit.test('small, then the decoder is free', (assert) => with_film({}, async (log) => {
@@ -224,16 +224,16 @@ function previews_tests() {
         };
         QUnit.test('H.264, in both formats', async function(assert) {
             const expected = 'avc1.640029|1,100,0,41,9|key|5,6|closed|frame closed|picture 0.5';
-            assert.equal(await decode(mkv('V_MPEG4/ISO/AVC')), expected);
-            assert.equal(await decode(mp4('avc1')), expected);
+            assert.equal(await decode(mkv_parts(mkv('V_MPEG4/ISO/AVC'))), expected);
+            assert.equal(await decode(mp4_parts(mp4('avc1'))), expected);
         });
         QUnit.test('others need no description', async function(assert) {
-            assert.equal(await decode(mkv('V_VP8')), 'vp8||key|5,6|closed|frame closed|picture 0.5');
-            assert.ok(/^av01/.test(await decode(mp4('av01'))));
+            assert.equal(await decode(mkv_parts(mkv('V_VP8'))), 'vp8||key|5,6|closed|frame closed|picture 0.5');
+            assert.ok(/^av01/.test(await decode(mp4_parts(mp4('av01')))));
         });
         QUnit.test('what it cannot decode', async function(assert) {
-            await assert.rejects(decode(mkv('V_MPEGH/ISO/HEVC')), /cannot decode V_MPEGH/);
-            await assert.rejects(decode(mp4('avc1'), new Error('refused')), /refused/);
+            await assert.rejects(decode(mkv_parts(mkv('V_MPEGH/ISO/HEVC'))), /cannot decode V_MPEGH/);
+            await assert.rejects(decode(mp4_parts(mp4('avc1')), new Error('refused')), /refused/);
         });
     });
 
@@ -268,10 +268,10 @@ function previews_tests() {
             const read = reader_of(film(options)), one = await mkv_frame(read);
             const [head, segment] = mkv_elements(one);
             assert.equal(head.data.join(), '7', 'the head of the film');
-            const tracks = mkv_children(mkv_child(segment.data, MKV_ID.tracks), MKV_ID.track);
-            assert.equal(tracks.map((track) => mkv_child(track, MKV_ID.track_number).join()).join('|'), '2', 'only the picture');
-            const cluster = mkv_child(segment.data, MKV_ID.cluster), blocks = mkv_children(cluster, MKV_ID.simple_block);
-            assert.equal(mkv_child(cluster, MKV_ID.timestamp).join(), '0');
+            const tracks = mkv_children(mkv_child(segment.data, 'tracks'), 'track');
+            assert.equal(tracks.map((track) => mkv_child(track, 'track_number').join()).join('|'), '2', 'only the picture');
+            const cluster = mkv_child(segment.data, 'cluster'), blocks = mkv_children(cluster, 'simple_block');
+            assert.equal(mkv_child(cluster, 'timestamp').join(), '0');
             assert.equal(blocks.map((block) => block.subarray(0, 4).join()).join('|'), '130,0,0,128|130,0,40,128|130,0,80,128', 'track, time, key frame');
             assert.ok(blocks.every((block) => block.length == 4 + SIZE && block.subarray(4).every((byte) => byte == 3)), 'the frame at a tenth');
             return read.asked;

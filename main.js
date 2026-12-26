@@ -218,14 +218,16 @@ function insert_accesses(accesses, loc) {
 }
 
 var FILM_EXTENSIONS = ['mkv', 'avi', 'webm', 'mov', 'mp4', 'm4v'];
+var SOUND_EXTENSIONS = ['mp3', 'wav', 'ogg', 'aac', 'flac'];
+var IMAGE_EXTENSIONS = ['gif', 'png', 'jpeg', 'jpg', 'bmp', 'webp'];
 
 function files_stats_auto_sort(fpre_cnt, fext_cnt, fcount) {
     var uitype = 'default';
     var getcnt = (list) => list.reduce((acc, key) => acc + ((fext_cnt[key] !== undefined) ? fext_cnt[key] : 0), 0);
     var fwithprefix = Math.max.apply(null, Object.values(fpre_cnt));
     var vids = getcnt([...FILM_EXTENSIONS, 'ogg']);
-    var imgs = getcnt(['gif', 'png', 'jpeg', 'jpg', 'tiff', 'bpm']);
-    var audios = getcnt(['mp3', 'wav', 'ogg', 'aac']);
+    var imgs = getcnt([...IMAGE_EXTENSIONS, 'tiff']);
+    var audios = getcnt(SOUND_EXTENSIONS);
     if ((imgs / fcount) > 0.8) {
         uitype = 'photo_gallery';
     } else if ([vids, audios, fwithprefix].some((c) => (c / fcount) > 0.7)) {
@@ -338,14 +340,14 @@ function format_media_el(link) {
     };
     var err_disable = { 'onerror': 'event.target.parentNode.previousSibling.disabled = "disabled"' };
     var m = {
-        'gif,png,jpeg,jpg,tiff,bpm': () => media_html(
+        [[...IMAGE_EXTENSIONS, 'tiff']]: () => media_html(
             "🖼️", el('img', { width: '320', }, [], { 'class': 'hide', 'data-src': encodeURIComponent(link) }),
             'event.target.nextSibling.src = event.target.nextSibling.dataset.src',
         ),
         [[...FILM_EXTENSIONS, 'ogg']]: () => media_html(
             "📽️", film_player(link), 'open_film(event.target.nextSibling)'
         ),
-        'mp3,wav,ogg,aac,flac': () => media_html(
+        [SOUND_EXTENSIONS]: () => media_html(
             "📻", el('audio', { width: '320', controls: 'controls', preload: 'none' }, [
                 el('source', { src: encodeURIComponent(link) }, [], err_disable)
             ], { 'class': 'hide' }), ''

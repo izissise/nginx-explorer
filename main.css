@@ -398,9 +398,7 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     overflow-wrap: anywhere;
 }
 .tv .tv_bar input {
-    position: static;
     justify-self: end;
-    font-size: 1rem;
 }
 .tv .tv_bar progress {
     width: 100%;
