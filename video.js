@@ -645,7 +645,7 @@ var FRAME_INSIDE = {
 // Asks the server as little as possible: once per film, only the ones on screen, one at a time, none while a film is open
 function setup_previews(rows, uitype) {
     if (uitype == 'default') { return; }
-    const has_pixels = typeof Hisense == 'undefined'; // these TVs give them to no page, see setup_tile_film()
+    const has_pixels = !is_hisense() || typeof VideoDecoder != 'undefined'; // else see setup_tile_film()
     const on_screen = new Set();
     let is_working = false;
     const work = async () => {
@@ -678,10 +678,20 @@ function setup_previews(rows, uitype) {
     }
 }
 
+// these TVs give the pixels of a <video> to no page
+function is_hisense() {
+    return typeof Hisense != 'undefined';
+}
+
 async function film_frame(link) {
     const frame_of = FRAME_INSIDE[file_ext(link)];
     if (!frame_of) { throw new Error('no preview of this format'); }
-    const url = URL.createObjectURL(new Blob([await frame_of(range_reader(link))]));
+    const film = await frame_of(range_reader(link));
+    return await (is_hisense() ? decoded_picture(film) : played_picture(film)) || Promise.reject(new Error('a blank frame'));
+}
+
+async function played_picture(film) {
+    const url = URL.createObjectURL(new Blob([film]));
     const video = el('video', { muted: true, preload: 'auto' });
     try {
         await new Promise((resolve, reject) => {
@@ -690,7 +700,8 @@ async function film_frame(link) {
             video.addEventListener('error', () => reject(new Error('cannot be played here')));
             video.src = url;
         });
-        return small_picture(video, () => video) || small_picture(video, webgl_copy) || await Promise.reject(new Error('a blank frame'));
+        const shape = video.videoHeight / video.videoWidth;
+        return small_picture(video, shape) || small_picture(webgl_copy(video), shape);
     } finally {
         video.removeAttribute('src');
         video.load(); // frees the decoder, a TV may have only one
@@ -698,11 +709,43 @@ async function film_frame(link) {
     }
 }
 
+// Without <video>. Browsers have VideoDecoder on https pages only
+// shortcut: no H.265, a Hisense TV refuses it here; the selected tile shows these films
+async function decoded_picture(film) {
+    const { codec, description, data } = film[0] == MKV_FIRST_BYTE ? mkv_parts(film) : mp4_parts(film);
+    const config = /avc/i.test(codec)
+        ? { codec: 'avc1.' + [...description.subarray(1, 4)].map((byte) => byte.toString(16).padStart(2, '0')).join(''), description }
+        : { codec: CODEC_STRINGS[codec] || await Promise.reject(new Error('cannot decode ' + codec)) };
+    const frame = await new Promise((resolve, reject) => {
+        const decoder = new VideoDecoder({ output: resolve, error: reject });
+        decoder.configure({ ...config, hardwareAcceleration: 'prefer-software' }); // the one that gives pixels
+        decoder.decode(new EncodedVideoChunk({ type: 'key', timestamp: 0, data }));
+        decoder.flush().then(() => { decoder.close(); reject(new Error('no frame')); }, reject);
+    });
+    try { return small_picture(frame, frame.displayHeight / frame.displayWidth); } finally { frame.close(); }
+}
+
+// <format>_parts(film) gives what a decoder needs from the film of one frame that <format>_frame() made
+var MKV_FIRST_BYTE = 0x1A;
+var CODEC_STRINGS = { V_VP8: 'vp8', V_VP9: 'vp09.00.51.08', vp09: 'vp09.00.51.08', V_AV1: 'av01.0.13M.08', av01: 'av01.0.13M.08' };
+
+function mkv_parts(film) {
+    const segment = mkv_child(film, MKV_ID.segment), track = mkv_child(mkv_child(segment, MKV_ID.tracks), MKV_ID.track);
+    const block = [...mkv_elements(mkv_child(segment, MKV_ID.cluster))].find(({ id }) => id == MKV_ID.simple_block);
+    return { codec: utf8(mkv_child(track, MKV_ID.codec)), description: mkv_child(track, MKV_ID.codec_private), data: mkv_block(block).payload };
+}
+
+function mp4_parts(film) {
+    const LIST_HEADER = 8, PICTURE_HEADER = 78;
+    const [{ id, data }] = mp4_boxes(mp4_child(film, 'moov', 'trak', 'mdia', 'minf', 'stbl', 'stsd').subarray(LIST_HEADER));
+    return { codec: id, description: mp4_child(data.subarray(PICTURE_HEADER), 'avcC'), data: mp4_child(film, 'mdat') };
+}
+
 // nothing when all of it has the same color
-function small_picture(video, source_of) {
-    const width = PREVIEW_WIDTH, height = Math.round(width * video.videoHeight / video.videoWidth);
+function small_picture(source, shape) {
+    const width = PREVIEW_WIDTH, height = Math.round(width * shape);
     const canvas = el('canvas', { width, height }), context = canvas.getContext('2d');
-    context.drawImage(source_of(video), 0, 0, width, height);
+    context.drawImage(source, 0, 0, width, height);
     const pixels = new Uint32Array(context.getImageData(0, 0, width, height).data.buffer);
     return pixels.some((pixel) => pixel != pixels[0]) ? canvas.toDataURL('image/jpeg', 0.6) : undefined;
 }

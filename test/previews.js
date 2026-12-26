@@ -173,6 +173,51 @@ function previews_tests() {
         }));
     });
 
+    QUnit.module('on a Hisense TV', function() {
+        QUnit.test('previews with VideoDecoder only', async function(assert) {
+            const observed = [];
+            for (const VideoDecoder of [undefined, class {}]) {
+                await with_globals({ Hisense: {}, VideoDecoder }, () => directory([['a.mkv']], async (page) => observed.push(page.observed.size)));
+            }
+            assert.equal(observed.join(), '0,1');
+        });
+
+        const encode = (text) => new TextEncoder().encode(text), write = (id, ...parts) => mkv_write(MKV_ID[id], ...parts), box = mp4_write;
+        const mkv = (codec) => joined(mkv_write(0x1A45DFA3, [7]), write('segment', write('info', [1]),
+            write('tracks', write('track', write('codec', encode(codec)), write('codec_private', [1, 100, 0, 41, 9]))),
+            write('cluster', write('timestamp', [0]), write('simple_block', [0x81, 0, 0, 0x80], [5, 6]), write('simple_block', [0x81, 0, 40, 0x80], [5, 6]))));
+        const mp4 = (codec) => joined(box('ftyp', [1]), box('mdat', [5, 6]), box('moov', box('trak', box('mdia', box('minf', box('stbl',
+            box('stsd', new Uint8Array(8), box(codec, new Uint8Array(78), box('pasp', [1]), box('avcC', [1, 100, 0, 41, 9])))))))));
+        // a decoder that says what it was given
+        const decode = async (film, refusal) => {
+            const log = [];
+            const VideoDecoder = class {
+                constructor(on) { Object.assign(this, on); }
+                configure({ codec, description }) { log.push(codec, (description || []).join()); }
+                decode({ type, data }) { log.push(type, data.join()); if (!refusal) { this.output({ displayWidth: 1920, displayHeight: 960, close: () => log.push('frame closed') }); } }
+                flush() { return refusal ? Promise.reject(refusal) : Promise.resolve(); }
+                close() { log.push('closed'); }
+            };
+            await with_globals({
+                VideoDecoder, EncodedVideoChunk: class { constructor(chunk) { Object.assign(this, chunk); } }, small_picture: (frame, shape) => 'picture ' + shape,
+            }, async () => log.push(await decoded_picture(film)));
+            return log.join('|');
+        };
+        QUnit.test('H.264, in both formats', async function(assert) {
+            const expected = 'avc1.640029|1,100,0,41,9|key|5,6|closed|frame closed|picture 0.5';
+            assert.equal(await decode(mkv('V_MPEG4/ISO/AVC')), expected);
+            assert.equal(await decode(mp4('avc1')), expected);
+        });
+        QUnit.test('others need no description', async function(assert) {
+            assert.equal(await decode(mkv('V_VP8')), 'vp8||key|5,6|closed|frame closed|picture 0.5');
+            assert.ok(/^av01/.test(await decode(mp4('av01'))));
+        });
+        QUnit.test('what it cannot decode', async function(assert) {
+            await assert.rejects(decode(mkv('V_MPEGH/ISO/HEVC')), /cannot decode V_MPEGH/);
+            await assert.rejects(decode(mp4('avc1'), new Error('refused')), /refused/);
+        });
+    });
+
     // films of 30 key frames, one per second, each filled with its number
     const FRAMES = [...Array(30).keys()], SIZE = 5000;
     const reader_of = (film) => {

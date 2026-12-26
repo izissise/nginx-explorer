@@ -29,7 +29,7 @@ function setup_tv() {
 
     const { pathname } = document.location;
     document.documentElement.classList.add('tv');
-    if ('Hisense' in window) {
+    if (is_hisense()) {
         document.documentElement.classList.add('hisense');
         setup_install();
         setup_tile_film();
@@ -478,8 +478,8 @@ function film_loader(video, size, play) {
     return { fill, check, is_filling: () => is_filling, note: () => note, cancel: () => { is_filling = false; } };
 }
 
-/* The selected tile shows its film, stopped on an image, where previews cannot be made: a Hisense TV gives the pixels of
-a video to no page, and shows one video at a time */
+/* The selected tile shows its film, stopped on an image, when it has no preview: a Hisense TV gives the pixels of a video to no
+page (see decoded_picture() for the films it can decode without), and shows one video at a time */
 
 var TILE_FILM_AFTER_MS = 700;
 
@@ -489,7 +489,9 @@ function setup_tile_film() {
         clearTimeout(timer);
         if (video) { video.removeAttribute('src'); video.load(); video.remove(); } // frees the decoder
         const icon = target.querySelector('.preview');
-        timer = icon && setTimeout(() => { video = tile_film(target.dataset.link, icon); }, TILE_FILM_AFTER_MS);
+        timer = icon && setTimeout(() => {
+            if (!icon.src.startsWith('data:')) { video = tile_film(target.dataset.link, icon); }
+        }, TILE_FILM_AFTER_MS);
     });
 }
 
