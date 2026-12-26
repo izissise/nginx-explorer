@@ -375,6 +375,25 @@ function subtitles_tests() {
     const inside = (label, lines = [], is_readable = true) => ({ label, lines, is_readable });
     globalThis.VTTCue = globalThis.VTTCue || class { constructor(start, end, text) { Object.assign(this, { startTime: start, endTime: end, text }); } };
 
+    QUnit.test('keep_place: a film starts where it was left', function(assert) {
+        const KEY = PLACE_KEY + 'test', kept = () => Number(localStorage.getItem(KEY));
+        const opened = () => { const video = Object.assign(fake_video(), { duration: 1000, seeking: false }); keep_place(video, KEY); video.send('loadedmetadata'); return video; };
+        const play_to = (video, time) => { video.currentTime = time; video.send('timeupdate'); return kept(); };
+        const video = opened();
+        assert.equal(video.currentTime, 0, 'the first time');
+        assert.deepEqual([10, 100, 102, 106].map((time) => play_to(video, time)), [0, 100, 100, 106], 'not for the very start, and not all the time');
+        video.duration = NaN;
+        assert.equal(play_to(video, 0), 106, 'the player is closed');
+        const again = opened();
+        assert.equal(again.currentTime, 106);
+        again.seeking = true;
+        assert.equal(play_to(again, 0), 106, 'not there yet');
+        again.seeking = false;
+        assert.equal(play_to(again, 0), 0, 'back to the start');
+        assert.deepEqual([500, 960].map((time) => play_to(again, time)), [500, 0], 'seen to its end');
+        assert.equal(localStorage.getItem(KEY), null, 'nothing stays');
+    });
+
     QUnit.module('line_loader', function() {
         const loader_for = (lines) => {
             const video = fake_video(), track = fake_track('fre');

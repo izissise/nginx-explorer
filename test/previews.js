@@ -97,23 +97,23 @@ function previews_tests() {
         }, { frame: async (link) => { if (link == 'a.avi') { throw new Error('codec'); } return 'frame of ' + link; } }));
     });
 
-    QUnit.module('keep_preview', function() {
+    QUnit.module('keep', function() {
         QUnit.test('forget_previews, only them', function(assert) {
             localStorage.setItem('of another page', 'a');
-            keep_preview(PREVIEW_KEY + 'a', 'frame');
+            keep(PREVIEW_KEY + 'a', 'frame');
             forget_previews();
             assert.equal(localStorage.getItem(PREVIEW_KEY + 'a'), null);
             assert.equal(localStorage.getItem('of another page'), 'a');
             localStorage.removeItem('of another page');
         });
         QUnit.test('starts again when there is no more room', function(assert) {
-            keep_preview(PREVIEW_KEY + 'big', 'x'.repeat(4e6));
+            keep(PREVIEW_KEY + 'big', 'x'.repeat(4e6));
             const store = Object.getPrototypeOf(localStorage), original = store.setItem;
             store.setItem = function(key, value) { // a browser does it by itself, node does not
                 if (Object.keys(this).some((other) => other.endsWith('big'))) { throw new Error('QuotaExceededError'); }
                 original.call(this, key, value);
             };
-            try { keep_preview(PREVIEW_KEY + 'new', 'frame'); } finally { store.setItem = original; }
+            try { keep(PREVIEW_KEY + 'new', 'frame'); } finally { store.setItem = original; }
             assert.equal(localStorage.getItem(PREVIEW_KEY + 'big'), null);
             assert.equal(localStorage.getItem(PREVIEW_KEY + 'new'), 'frame');
             forget_previews();

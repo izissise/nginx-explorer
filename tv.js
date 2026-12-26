@@ -8,6 +8,8 @@ var TV_SPEEDS = [1, 1.25, 1.5, 2];
 var TV_BAR_VISIBLE_MS = 3000;
 var TV_HOLD_MS = 1000;
 var TV_SEEK_AFTER_MS = 400;
+var TV_RUNS_DRY_MS = 60000; // two stops within that: the network is too slow for the film
+var TV_RESERVE_CHECK_MS = 5000; // a TV loads in bursts
 
 function is_tv({ userAgent, maxTouchPoints }, has_mouse) {
     if (userAgent.includes('TV')) { return true; }
@@ -66,16 +68,47 @@ function hide_subtitle_files(rows) {
 var KEY_OF_CODE = {
     461: 'GoBack', 10009: 'GoBack', // LG and Hisense, Samsung
     415: 'MediaPlay', 19: 'MediaPause', 463: 'MediaPlayPause', 412: 'MediaRewind', 417: 'MediaFastForward',
+    413: 'MediaStop', 424: 'MediaTrackPrevious', 425: 'MediaTrackNext', 427: 'ChannelUp', 428: 'ChannelDown', 460: 'Subtitle',
     403: 'ColorF0Red', 404: 'ColorF1Green', 405: 'ColorF2Yellow', 406: 'ColorF3Blue',
 };
-var LISTING_KEYS = { ArrowUp: move_focus, ArrowDown: move_focus, ArrowLeft: move_focus, ArrowRight: move_focus };
+// Remotes do not all have the same buttons, so an action can have several
+var BUTTONS = {
+    move: ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'],
+    back: ['Escape', 'GoBack', 'BrowserBack', 'Backspace'],
+    previous_image: ['ArrowLeft'],
+    next_image: ['ArrowRight'],
+    ok: ['Enter'],
+    play_or_pause: ['MediaPlayPause', ' '],
+    play: ['MediaPlay'],
+    pause: ['MediaPause'],
+    stop: ['MediaStop'],
+    rewind: ['ArrowLeft'],
+    forward: ['ArrowRight'],
+    rewind_fast: ['MediaRewind'],
+    forward_fast: ['MediaFastForward'],
+    restart: ['ColorF0Red', '0'],
+    subtitles: ['ArrowUp', 'ColorF1Green', 'Subtitle'],
+    speed: ['ArrowDown'],
+    previous_film: ['ColorF2Yellow', 'MediaTrackPrevious', 'ChannelDown', 'PageDown'],
+    next_film: ['ColorF3Blue', 'MediaTrackNext', 'ChannelUp', 'PageUp'],
+};
+var LISTING_KEYS = keys_for({ move: move_focus, back: leave_directory });
 var remote_keys = LISTING_KEYS; // what each key does now, open_screen() changes it
+
+// { action: function } gives { key: function }
+function keys_for(actions) {
+    const keys = {};
+    for (const action in actions) {
+        for (const key of BUTTONS[action]) { keys[key] = actions[action]; }
+    }
+    return keys;
+}
 
 function on_remote_key(event) {
     const { target } = event, key = KEY_OF_CODE[event.keyCode] || event.key;
     if (event.altKey || event.ctrlKey || event.metaKey) { return; } // a shortcut of the browser
     const is_text = ['text', 'password'].includes(target.type);
-    if (is_text && ['ArrowLeft', 'ArrowRight'].includes(key)) { return; } // moves in the text
+    if (is_text && ['ArrowLeft', 'ArrowRight', 'Backspace'].includes(key)) { return; } // for the text
     if (is_text && key == 'Enter' && [...target.form.elements].some(({ value }) => !value)) {
         event.preventDefault(); // the form is not filled yet, do not send it
         open_keyboard(target);
@@ -91,6 +124,14 @@ function on_remote_key(event) {
 function open_keyboard(field) {
     field.blur();
     field.focus();
+}
+
+function leave_directory() {
+    if (document.location.pathname != '/') {
+        document.location.href = '..';
+    } else if (navigator.userAgent.includes('VIDAA')) {
+        window.close(); // installed as an app on a Hisense TV: nothing else closes it
+    }
 }
 
 function tiles() {
@@ -161,7 +202,7 @@ function open_screen(screen, keys, on_close) {
         screen.remove(); // also leaves full screen
         focus_on(on_close());
     };
-    remote_keys = { ...keys, Escape: close, GoBack: close, BrowserBack: close };
+    remote_keys = { ...keys, ...keys_for({ back: close }) };
     screen.classList.add('screen');
     screen.tabIndex = -1; // can have the focus, to get the keys
     document.body.append(screen);
@@ -182,10 +223,10 @@ function open_image_on_tv(tile) {
         img.src = encodeURIComponent(images[index].dataset.link);
     };
     show(current);
-    open_screen(el('div', {}, [img]), {
-        ArrowLeft: () => show(current - 1),
-        ArrowRight: () => show(current + 1),
-    }, () => images[current]);
+    open_screen(el('div', {}, [img]), keys_for({
+        previous_image: () => show(current - 1),
+        next_image: () => show(current + 1),
+    }), () => images[current]);
 }
 
 /* The player */
@@ -194,14 +235,16 @@ function open_film_on_tv(tile) {
     const { link } = tile.dataset;
     const player = film_player(link), video = player.querySelector('video');
     const bar = film_bar(link);
-    const draw = () => draw_film_bar(bar, video, seeker.time());
+    const draw = () => draw_film_bar(bar, video, seeker.time(), reserve.is_filling());
     const seeker = seeker_of(video, draw);
 
     const play = () => video.play().catch(log_failure(link));
+    const reserve = reserve_of(video, play);
     const play_or_pause = () => { if (video.paused) { play(); } else { video.pause(); } };
     const next_subtitles = () => film.next();
     const next_speed = () => { const speeds = tv_speeds(); video.playbackRate = speeds[(speeds.indexOf(video.playbackRate) + 1) % speeds.length]; };
     const to_vlc = () => { if (has_vlc()) { video.pause(); play_in_vlc(link); } };
+    const restart = () => { video.currentTime = 0; play(); };
     const once = (action) => ({ repeat }) => { if (!repeat) { action(); } }; // not again while the key is held
 
     player.append(el('div', {}, Object.values(bar), { 'class': 'tv_bar' }));
@@ -224,23 +267,22 @@ function open_film_on_tv(tile) {
         close();
         other.click();
     });
-    const close = open_screen(player, {
-        Enter: press_or_hold(play_or_pause, to_vlc),
-        ArrowLeft: seeker.move(-10),
-        ArrowRight: seeker.move(10),
-        ArrowUp: once(next_subtitles),
-        ArrowDown: once(next_speed),
-        ' ': once(play_or_pause),
-        MediaPlayPause: once(play_or_pause),
-        MediaPlay: play,
-        MediaPause: () => video.pause(),
-        MediaRewind: seeker.move(-60),
-        MediaFastForward: seeker.move(60),
-        ColorF0Red: seeker.move(-60),
-        ColorF1Green: seeker.move(60),
-        ColorF2Yellow: open_other(-1),
-        ColorF3Blue: open_other(1),
-    }, () => {
+    const close = open_screen(player, keys_for({
+        ok: press_or_hold(play_or_pause, to_vlc),
+        play_or_pause: once(play_or_pause),
+        play,
+        pause: () => video.pause(),
+        stop: () => close(),
+        rewind: seeker.move(-10),
+        forward: seeker.move(10),
+        rewind_fast: seeker.move(-60),
+        forward_fast: seeker.move(60),
+        restart: once(restart),
+        subtitles: once(next_subtitles),
+        speed: once(next_speed),
+        previous_film: open_other(-1),
+        next_film: open_other(1),
+    }), () => {
         video.pause();
         player.querySelector('source').remove();
         video.load(); // without a source: stops the download and frees the decoder, a TV may have only one
@@ -266,13 +308,13 @@ function has_vlc() {
     return navigator.userAgent.includes('Android') || document.documentElement.classList.contains('mouse');
 }
 
-// A Hisense TV plays at 2x whatever is asked above 1x
+// shortcut: a Hisense TV plays files at 2x whatever is asked above 1x; it has all speeds with MediaSource, for films rewritten as fragmented mp4
 function tv_speeds() {
     return document.documentElement.classList.contains('hisense') ? [1, 2] : TV_SPEEDS;
 }
 
 function film_bar(link) {
-    const colors = { red: '-1 min', limegreen: '+1 min', gold: '⏮', dodgerblue: '⏭' };
+    const colors = { red: 'start', limegreen: '💬', gold: '⏮', dodgerblue: '⏭' };
     const has_colors = 'VK_RED' in window; // a TV with these buttons on its remote
     return {
         title: el('span', { innerText: link }),
@@ -280,15 +322,15 @@ function film_bar(link) {
         subtitles: el('input', { type: 'button', title: 'subtitles' }),
         time: el('span'),
         progress: el('progress'),
-        keys: el('span', { innerText: '◀ ▶ 10 s   ▲ 💬   ▼ ⏩   OK ⏯' + (has_vlc() ? '   hold OK: VLC' : '') },
+        keys: el('span', { innerText: '◀ ▶ 10 s   ▲ 💬   ▼ ⏩   OK ⏯' + (has_vlc() ? '   hold OK: VLC' : '') + (has_colors ? '' : '   0: start') },
             Object.keys(has_colors ? colors : {}).map((color) => el('b', { innerText: colors[color], style: 'border-color: ' + color }))),
     };
 }
 
-function draw_film_bar({ time, progress, speed }, video, at) {
+function draw_film_bar({ time, progress, speed }, video, at, is_filling) {
     const duration = Number.isFinite(video.duration) ? video.duration : 0; // not known at first
-    const is_waiting = video.readyState < 3; // HAVE_FUTURE_DATA
-    const state = video.paused ? '⏸' : is_waiting ? '⏳' : '▶';
+    const is_waiting = is_filling || !video.paused && video.readyState < 3; // HAVE_FUTURE_DATA
+    const state = is_waiting ? '⏳' : video.paused ? '⏸' : '▶';
     time.innerText = '{0} {1} / {2}'.format(state, format_time(at), format_time(duration));
     progress.max = duration || 1;
     progress.value = at;
@@ -320,6 +362,43 @@ function press_or_hold(press, hold) {
             hold();
         }
     };
+}
+
+// When the network is too slow for a film, the browser stops, goes on as soon as it can and stops again, every few seconds.
+// Here it waits until the browser cannot load more: 12 seconds of a 4K film on a Hisense TV, then it lasts longer.
+function reserve_of(video, play) {
+    let ran_dry_at = -Infinity, from = 0, timer;
+    const loaded_until = () => {
+        const { buffered, currentTime } = video;
+        for (let i = 0; i < buffered.length; i++) {
+            if (currentTime <= buffered.end(i)) { return buffered.end(i); }
+        }
+        return 0;
+    };
+    const stop = () => {
+        clearInterval(timer);
+        timer = undefined;
+    };
+    const fill = () => {
+        let last = -1;
+        timer = setInterval(() => {
+            const now = loaded_until();
+            if (now > last) { last = now; return; }
+            stop();
+            play();
+        }, TV_RESERVE_CHECK_MS);
+        video.pause();
+    };
+    video.addEventListener('seeked', () => { from = video.currentTime; });
+    video.addEventListener('waiting', ({ timeStamp }) => {
+        if (video.seeking || video.currentTime - from < 2) { return; } // only starts
+        const is_again = timeStamp - ran_dry_at < TV_RUNS_DRY_MS;
+        ran_dry_at = timeStamp;
+        if (is_again) { fill(); }
+    });
+    video.addEventListener('play', stop); // OK was pressed
+    video.addEventListener('emptied', stop); // the film is closed
+    return { is_filling: () => timer !== undefined };
 }
 
 // Each time the film moves, the server has to send another part of it. So presses only move the time

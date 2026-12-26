@@ -1,6 +1,8 @@
 /* Films: the player, its subtitles and the previews. Loaded with main.js, which has el(), dom(), file_ext()... */
 
 var SUBTITLES_READ_AHEAD_SECONDS = 60;
+var PLACE_KEY = 'ngxp place '; // localStorage, one for each film that was not seen to its end
+var PLACE_EVERY_SECONDS = 5;
 var SUBTITLES_INSIDE = {
     mkv: mkv_subtitles, webm: mkv_subtitles,
     mp4: mp4_subtitles, m4v: mp4_subtitles, mov: mp4_subtitles,
@@ -17,11 +19,26 @@ function open_film(player, on_choice) {
     video.after(canvas);
     const subtitles = subtitle_choice(video, (picture) => draw_picture(canvas, video, picture), on_choice);
     video.addEventListener('fullscreenchange', () => show_over(video, canvas));
+    if (FILM_EXTENSIONS.includes(file_ext(film))) { keep_place(video, PLACE_KEY + document.location.pathname + film); } // not for music
     const files = [...dom('#ftbody tr')].map((tr) => tr.cells[0].dataset.sort);
     for (const { file, label } of srt_files_of(film, files)) { subtitles.add_file(label, fetch_srt(file)); }
     const subtitles_of = SUBTITLES_INSIDE[file_ext(film)];
     if (subtitles_of) { subtitles_of(range_reader(film)).then(subtitles.set_inside).catch(log_failure(film)); }
     return subtitles;
+}
+
+// The film starts again where it was left
+function keep_place(video, key) {
+    let place = Number(localStorage.getItem(key)); // 0 when there is none
+    video.addEventListener('loadedmetadata', () => { if (place) { video.currentTime = place; } }, { once: true });
+    video.addEventListener('timeupdate', () => {
+        const { currentTime, duration, seeking } = video;
+        const is_closed = !duration; // its time is 0 then
+        if (is_closed || seeking || Math.abs(currentTime - place) < PLACE_EVERY_SECONDS) { return; }
+        place = currentTime;
+        const is_in_the_middle = place > 30 && place < duration * .95; // the last part is the credits
+        if (is_in_the_middle) { keep(key, place); } else { localStorage.removeItem(key); }
+    });
 }
 
 // shortcut: in full screen only a popover can be over the video, browsers from before 2024 show no picture subtitles there
@@ -637,7 +654,7 @@ function setup_previews(rows, uitype) {
             if (dom('.player:not(.hide)').length) { break; }
             on_screen.delete(film);
             observer.unobserve(film.icon);
-            await film_frame(film.link).then((frame) => { film.icon.src = frame; keep_preview(film.key, frame); }).catch(log_failure(film.link));
+            await film_frame(film.link).then((frame) => { film.icon.src = frame; keep(film.key, frame); }).catch(log_failure(film.link));
         }
         is_working = false;
     };
@@ -770,12 +787,12 @@ function joined(...parts) {
 }
 
 // shortcut: localStorage has room for some hundred previews, then starts again from none; IndexedDB has more
-function keep_preview(key, preview) {
+function keep(key, value) {
     try {
-        localStorage.setItem(key, preview);
+        localStorage.setItem(key, value);
     } catch {
         forget_previews();
-        localStorage.setItem(key, preview);
+        localStorage.setItem(key, value);
     }
 }
 

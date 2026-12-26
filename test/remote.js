@@ -80,6 +80,40 @@ function remote_tests() {
             assert.equal(seeker.time(), 0);
         });
 
+        QUnit.test('reserve_of: loads more once the film stopped twice', async function(assert) {
+            const listeners = {}, send = (type, timeStamp) => listeners[type].forEach((listener) => listener({ timeStamp }));
+            let loaded = 12, plays = 0;
+            const video = {
+                currentTime: 10, paused: false, buffered: { length: 2, end: (i) => [5, loaded][i] },
+                addEventListener: (type, listener) => { (listeners[type] = listeners[type] || []).push(listener); },
+                pause() { this.paused = true; },
+            };
+            const play = () => { plays++; video.paused = false; send('play'); };
+            const check_ms = TV_RESERVE_CHECK_MS;
+            TV_RESERVE_CHECK_MS = 30;
+            try {
+                const reserve = reserve_of(video, play), stop_at = (time) => { send('waiting', time); return reserve.is_filling(); };
+                assert.notOk(stop_at(0), 'once can happen');
+                assert.notOk(stop_at(TV_RUNS_DRY_MS + 1), 'much later');
+                assert.ok(stop_at(TV_RUNS_DRY_MS + 5000));
+                assert.ok(video.paused);
+                const loading = setInterval(() => { loaded += 3; }, 10);
+                await wait(120);
+                assert.ok(reserve.is_filling(), 'as long as it loads');
+                clearInterval(loading);
+                await wait(90);
+                assert.deepEqual([reserve.is_filling(), plays], [false, 1], 'the browser has no room for more');
+                stop_at(TV_RUNS_DRY_MS + 9000);
+                play();
+                assert.notOk(reserve.is_filling(), 'OK does not wait');
+                await wait(90);
+                assert.equal(plays, 2);
+                video.currentTime = 100;
+                send('seeked');
+                assert.notOk(stop_at(TV_RUNS_DRY_MS + 9500), 'a film that only starts, or moved');
+            } finally { TV_RESERVE_CHECK_MS = check_ms; }
+        });
+
         QUnit.test('format_time', function(assert) {
             assert.equal(format_time(0), '00:00:00');
             assert.equal(format_time(3725.9), '01:02:05');
@@ -145,6 +179,15 @@ function remote_tests() {
                 document.documentElement.classList.add('hisense');
                 assert.deepEqual([1, 2].map(() => { press('ArrowDown'); return screen().querySelector('video').playbackRate; }), [2, 1], 'only the speeds this TV has');
                 document.documentElement.classList.remove('hisense');
+                const subtitles_before = subtitle_clicks;
+                press('ColorF1Green'); press('Subtitle');
+                assert.equal(subtitle_clicks, subtitles_before + 2, 'other buttons for the same thing');
+                for (const key of ['0', 'ColorF0Red']) {
+                    let place = 50;
+                    Object.defineProperty(screen().querySelector('video'), 'currentTime', { configurable: true, get: () => place, set: (at) => { place = at; } });
+                    press(key);
+                    assert.equal(place, 0, 'from the start');
+                }
                 press('Unidentified', { keyCode: 461 });
                 assert.notOk(screen(), 'the Back of a TV that does not name it');
                 assert.equal(at(), 'b.mkv', 'back on its tile');
@@ -171,7 +214,7 @@ function remote_tests() {
                 press('Enter');
                 press('ArrowRight'); press('ArrowLeft'); press('ArrowLeft');
                 assert.ok(screen().querySelector('img').src.endsWith('/photo%201.png'), 'stops at the first image');
-                press('GoBack');
+                press('Backspace');
                 assert.equal(at(), 'photo 1.png', 'on the tile of the last image seen');
             } finally {
                 Object.assign(window, real);
@@ -251,7 +294,7 @@ function remote_tests() {
             assert.deepEqual(press(user, 'Enter'), [true, 1], 'no password yet');
             password.value = 'secret';
             assert.deepEqual(press(password, 'Enter'), [false, 0], 'sends the form');
-            assert.deepEqual(press(password, 'ArrowLeft'), [false, 0], 'moves in the text');
+            assert.deepEqual(['ArrowLeft', 'Backspace'].map((key) => press(password, key)), [[false, 0], [false, 0]], 'for the text');
         });
     });
 }
