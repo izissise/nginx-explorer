@@ -62,28 +62,6 @@ html {
     height: 90px;
     object-fit: scale-down;
 }
-.player:not(.hide) {
-    display: inline-block;
-    position: relative;
-}
-.player canvas {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 320px;
-    height: 240px;
-    object-fit: contain;
-    pointer-events: none;
-}
-.player canvas[popover] { /* over the video in full screen */
-    position: fixed;
-    width: 100%;
-    height: 100%;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    background: none;
-}
 /* Table */
 table, .form, form {
     background-color: rgba(255, 255, 255, 0.9);
@@ -276,7 +254,7 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     font-size: 1rem;
 }
 .tv #menu input:not([title=login]):not([title=logout]):not([title='TV mode']):not([title^=install]), .tv #username, .tv #status,
-.tv thead, .tv td:not(:first-child), .tv input[title='play in VLC'] {
+.tv thead, .tv td:not(:first-child) {
     display: none;
 }
 .tv #auth_form input { /* one below the other, for the arrows */
@@ -378,6 +356,12 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     width: 100%;
     height: 100%;
     object-fit: contain;
+}
+.tv .screen canvas { /* the subtitles that are pictures, over the film */
+    position: absolute;
+    top: 0;
+    left: 0;
+    pointer-events: none;
 }
 .tv .tv_bar { /* at the top: the subtitles are at the bottom */
     position: absolute;

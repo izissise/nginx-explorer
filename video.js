@@ -8,15 +8,11 @@ var FORMATS = { mkv: MKV, webm: MKV, mp4: MP4, m4v: MP4, mov: MP4 }; // the film
 
 // on_choice gets the name of the subtitles, next(1) and next(-1) of what it returns choose others
 function open_film(player, on_choice) {
-    if (player.dataset.opened) { return; }
-    player.dataset.opened = 'yes';
-
     const film = player.dataset.film;
     const video = player.querySelector('video');
     const canvas = el('canvas', { width: 0 });
     video.after(canvas);
     const subtitles = subtitle_choice(video, (picture) => draw_picture(canvas, video, picture), on_choice);
-    video.addEventListener('fullscreenchange', () => show_over(video, canvas));
     if (FILM_EXTENSIONS.includes(file_ext(film))) { keep_place(video, PLACE_KEY + document.location.pathname + film); } // not for music
     const files = [...dom('#ftbody tr')].map((tr) => tr.cells[0].dataset.sort);
     for (const { file, label } of srt_files_of(film, files)) { subtitles.add_file(label, fetch_srt(file)); }
@@ -39,13 +35,6 @@ function keep_place(video, key) {
     });
 }
 
-// shortcut: in full screen only a popover can be over the video, browsers from before 2024 show no picture subtitles there
-function show_over(video, canvas) {
-    const is_full = document.fullscreenElement == video && canvas.showPopover;
-    canvas.popover = is_full ? 'manual' : null;
-    if (is_full) { canvas.showPopover(); }
-}
-
 function play_in_vlc(link) {
     const href = vlc_link(new URL(encodeURIComponent(link), document.location.href), navigator);
     el('a', { href, ...(href.startsWith('data:') ? { download: link + '.m3u' } : {}) }).click();
@@ -60,7 +49,7 @@ function vlc_link({ href, host, pathname, protocol }, { userAgent }) {
 
 // next(1) goes through the subtitles read here (.srt files, then inside the film), then the
 // ones only the browser may be able to show (it lists them on some TVs), then none.
-function subtitle_choice(video, show_picture, on_choice = () => {}) {
+function subtitle_choice(video, show_picture, on_choice) {
     const read_here = new Map(); // text track -> loads its lines around the current time
     let inside = []; // the subtitle tracks of the film
     let chosen; // undefined: nothing chosen yet, null: no subtitles
@@ -72,11 +61,6 @@ function subtitle_choice(video, show_picture, on_choice = () => {}) {
         const cue = [...(chosen && chosen.activeCues || [])].pop();
         show_picture(cue && cue.picture && cue.picture());
     };
-    const update = () => {
-        load();
-        draw();
-        on_choice(chosen ? chosen.label || chosen.language || '?' : '-');
-    };
     const show = () => {
         if (chosen !== null && !choices().includes(chosen)) { chosen = choices()[0]; }
         for (const track of from_browser()) {
@@ -85,7 +69,9 @@ function subtitle_choice(video, show_picture, on_choice = () => {}) {
         }
         for (const track of read_here.keys()) { track.mode = 'disabled'; }
         if (chosen) { chosen.mode = 'showing'; }
-        update();
+        load();
+        draw();
+        on_choice(chosen ? chosen.label || chosen.language || '?' : '-');
     };
     const add = (label, loader_of) => {
         const track = video.addTextTrack('subtitles', label);
@@ -96,12 +82,6 @@ function subtitle_choice(video, show_picture, on_choice = () => {}) {
     video.addEventListener('timeupdate', load);
     video.addEventListener('playing', show);
     video.textTracks.addEventListener('addtrack', show);
-    video.textTracks.addEventListener('change', () => { // chosen in the menu of the video
-        const showing = [...video.textTracks].find(({ mode }) => mode == 'showing') || null;
-        if (!video.controls || !chosen && !showing || chosen == showing) { return; }
-        chosen = showing;
-        update();
-    });
     show();
 
     return {
@@ -645,14 +625,14 @@ function setup_previews(rows, uitype) {
         if (is_working) { return; }
         is_working = true;
         for (const film of on_screen) { // also goes through the ones added meanwhile
-            if (dom('.player:not(.hide)').length) { break; }
+            if (dom('.player').length) { break; }
             on_screen.delete(film);
             observer.unobserve(film.icon);
             await film_frame(film.link).then((frame) => { film.icon.src = frame; keep(film.key, frame); }).catch(log_failure(film.link));
         }
         is_working = false;
     };
-    for (const event of ['fullscreenchange', 'click']) { document.addEventListener(event, work); } // goes on after a film
+    for (const event of ['fullscreenchange', 'focusin']) { document.addEventListener(event, work); } // goes on after a film
     const films = new Map();
     const observer = new IntersectionObserver((entries) => {
         for (const { target, isIntersecting } of entries) { on_screen[isIntersecting ? 'add' : 'delete'](films.get(target)); }

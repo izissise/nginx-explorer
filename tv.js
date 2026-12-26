@@ -232,6 +232,14 @@ function open_image_on_tv(tile) {
 
 /* The player */
 
+function film_player(link) {
+    return el('div', { className: 'player' }, [
+        el('video', { preload: 'none' }, [
+            el('source', { src: encodeURIComponent(link) }) // no type: browsers that say no to mkv or avi may still play them
+        ]),
+    ], { 'data-film': link });
+}
+
 function open_film_on_tv(tile) {
     const { link } = tile.dataset;
     const player = film_player(link), video = player.querySelector('video');
@@ -249,9 +257,7 @@ function open_film_on_tv(tile) {
     const once = (action) => ({ repeat }) => { if (!repeat) { action(); } }; // not again while the key is held
 
     player.append(el('div', {}, Object.values(bar), { 'class': 'tv_bar' }));
-    player.classList.remove('hide');
     hide_bar_when_idle(player);
-    video.controls = false;
     for (const event of ['timeupdate', 'play', 'pause', 'waiting', 'canplay', 'loadedmetadata', 'ratechange']) { video.addEventListener(event, draw); }
     player.addEventListener('error', () => { bar.title.innerText = '⚠️ This browser cannot play {0}'.format(link); draw(); }, true);
 

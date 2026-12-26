@@ -294,69 +294,6 @@ function setup_files() {
 }
 
 
-/* Media */
-
-var media_action_called = false;
-function media_actions() {
-    if (media_action_called) { return; }
-    media_action_called = true;
-    var tbodies = dom('#ftbody');
-    for (j = 0; j < tbodies.length; j++) {
-        var tbody = tbodies[j];
-        if (tbody.rows.length == 0) {
-            continue;
-        }
-        Array.from(tbody.rows).forEach((tr) => {
-            var link = tr.cells[0].dataset.sort;
-            var media = format_media_el(link);
-            if (media !== null) {
-                tr.cells[0].appendChild(media);
-            }
-        });
-    }
-}
-
-function film_player(link) {
-    return el('span', {}, [
-        el('video', { width: '320', height: '240', controls: 'controls', preload: 'none' }, [
-            // no type: browsers that say no to mkv or avi may still play them
-            el('source', { src: encodeURIComponent(link) }, [], { 'onerror': 'event.target.closest(".player").previousSibling.disabled = "disabled"' })
-        ]),
-        el('input', { type: 'button', value: "VLC", title: 'play in VLC' }, [], { 'onclick': 'play_in_vlc(event.target.parentNode.dataset.film)' }),
-    ], { 'class': 'hide player', 'data-film': link });
-}
-
-function format_media_el(link) {
-    var fext = file_ext(link);
-    var media_html = (button, media_el, onclick) => {
-        return el('span', {}, [
-            el('input', { type: 'button', value: button }, [], { 'onclick': onclick + ' ; el_hide_toggle(event.target.nextSibling);' }),
-            media_el,
-        ]);
-    };
-    var err_disable = { 'onerror': 'event.target.parentNode.previousSibling.disabled = "disabled"' };
-    var m = {
-        [[...IMAGE_EXTENSIONS, 'tiff']]: () => media_html(
-            "🖼️", el('img', { width: '320', }, [], { 'class': 'hide', 'data-src': encodeURIComponent(link) }),
-            'event.target.nextSibling.src = event.target.nextSibling.dataset.src',
-        ),
-        [[...FILM_EXTENSIONS, 'ogg']]: () => media_html(
-            "📽️", film_player(link), 'open_film(event.target.nextSibling)'
-        ),
-        [SOUND_EXTENSIONS]: () => media_html(
-            "📻", el('audio', { width: '320', controls: 'controls', preload: 'none' }, [
-                el('source', { src: encodeURIComponent(link) }, [], err_disable)
-            ], { 'class': 'hide' }), ''
-        ),
-    };
-    for (var k in m) {
-        if (k.split(',').includes(fext)) {
-            return m[k]();
-        }
-    }
-    return null;
-}
-
 /* Menu */
 
 function setup_page() {

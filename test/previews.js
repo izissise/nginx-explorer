@@ -107,7 +107,7 @@ function previews_tests() {
                 await settled();
                 assert.equal(page.asked.length, 0);
                 page.open_films = [];
-                (listeners.click || (() => {}))();
+                listeners.focusin();
                 await settled();
                 assert.equal(page.asked.join(), 'a.mkv,b.mkv');
             });

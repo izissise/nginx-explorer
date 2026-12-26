@@ -476,25 +476,6 @@ function subtitles_tests() {
             subtitles.set_inside([inside('jpn')]);
             assert.equal(showing(video), 'fr.srt');
         });
-        QUnit.test('chosen in the menu of the video', async function(assert) {
-            const { video, names, subtitles } = player_with();
-            const menu = (chosen) => { for (const track of video.textTracks) { track.mode = track.label == chosen ? 'showing' : 'disabled'; } video.textTracks.send('change'); };
-            const asked = [], line = { ...film_line(0), read: async () => { asked.push('read'); return text_line(0); } };
-            subtitles.set_inside([inside('fre'), inside('jpn', [line])]);
-            await settled();
-            menu('jpn');
-            assert.equal(names.pop(), 'fre', 'without its controls, the video has no menu');
-            assert.deepEqual(asked, []);
-            video.controls = true;
-            menu('jpn');
-            assert.equal(names.pop(), 'jpn');
-            assert.deepEqual(asked, ['read'], 'its lines are read at once');
-            video.send('playing');
-            assert.equal(showing(video), 'jpn', 'and it stays');
-            menu('off');
-            video.send('playing');
-            assert.equal(showing(video), '');
-        });
         QUnit.test('the ones the browser lists are replaced by the ones read here', function(assert) {
             const { video, subtitles, press } = player_with();
             video.add(fake_track('', 'fre'));
