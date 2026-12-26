@@ -49,22 +49,18 @@ dev() {
         --user="$(id -u):$(id -g)" \
         --userns=keep-id --cap-drop=ALL \
         --tmpfs=/tmp:rw,noexec,nosuid,size=70m \
+        --tmpfs=/var/www/ngxp:rw,noexec,nosuid \
         --expose=8080 -p 8080:8080 \
+        -v "${CWD}:/src:ro" \
         -v "$HOME/Downloads:/home/user/downloads:ro" \
         -v "$HOME/Downloads/receive:/home/user/downloads/uploads:ro" \
         -v "$HOME/Downloads/receive:/home/user/uploads:rw" \
         -v "${CWD}/docker_nginx.conf:/etc/nginx/nginx.conf:ro" \
-        -v "${CWD}/icons:/var/www/ngxp/icons:ro" \
         -v "${CWD}/nginx-explorer.conf:/etc/nginx/conf.d/default.conf:ro" \
         -v "${CWD}/basic.htpasswd:/opt/ngxp/basic.htpasswd:ro" \
         -v "${CWD}/accessuri.map:/opt/ngxp/accessuri.map:ro" \
-        -v "${CWD}/main.css:/var/www/ngxp/main.css:ro" \
-        -v "${CWD}/main.js:/var/www/ngxp/main.js:ro" \
-        -v "${CWD}/test/qunit.html:/var/www/ngxp/qunit.html:ro" \
-        -v "${CWD}/test/table.js:/var/www/ngxp/table.js:ro" \
-        -v "${CWD}/test/subtitles.js:/var/www/ngxp/subtitles.js:ro" \
-        -v "${CWD}/test/upload.js:/var/www/ngxp/upload.js:ro" \
-        nginx
+        nginx sh -c 'ln -s /src/*.js /src/*.css /src/icons /src/test/*.js /src/test/qunit.html /var/www/ngxp/ && exec nginx -g "daemon off;"'
+        # links, not mounts: a mount keeps serving the old file when an editor replaces it, and the page would not reload
         # nginx nginx-debug -g 'daemon off;' #     error_log /var/log/nginx/error.log debug;
 }
 
@@ -86,6 +82,7 @@ servethis() {
         -v "${CWD}/docker_nginx.conf:/etc/nginx/nginx.conf:ro" \
         -v "${CWD}/icons:/var/www/ngxp/icons:ro" \
         -v "${CWD}/main.js:/var/www/ngxp/main.js:ro" \
+        -v "${CWD}/video.js:/var/www/ngxp/video.js:ro" \
         -v "${CWD}/main.css:/var/www/ngxp/main.css:ro" \
         -v "${CWD}/nginx-explorer.conf:/etc/nginx/conf.d/default.conf:ro" \
         -v "${CWD}/basic.htpasswd:/opt/ngxp/basic.htpasswd:ro" \

@@ -56,10 +56,28 @@ html {
 .hide {
     display: none;
 }
+.preview {
+    width: 160px;
+    height: 90px;
+    object-fit: scale-down;
+}
+.player:not(.hide) {
+    display: inline-block;
+    position: relative;
+}
+.player canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 320px;
+    height: 240px;
+    object-fit: contain;
+    pointer-events: none;
+}
 .player:fullscreen {
     background: #000;
 }
-.player:fullscreen video {
+.player:fullscreen video, .player:fullscreen canvas {
     width: 100%;
     height: 100%;
 }

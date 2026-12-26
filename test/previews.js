@@ -1,0 +1,243 @@
+// The tests are in previews_tests(), called once main.js and video.js are loaded: in a browser
+// by the bootstrap at the end of this file (qunit.html), without a browser by
+// test/qunit.bats (node). No server and no film needed.
+
+var g_this_script = 'inside_test';
+
+function previews_tests() {
+    // replaces globals during a test
+    const with_globals = async (fakes, use) => {
+        const originals = Object.keys(fakes).map((name) => [name, globalThis[name]]);
+        Object.assign(globalThis, fakes);
+        try { await use(); } finally { Object.assign(globalThis, Object.fromEntries(originals)); }
+    };
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    // a directory, and an IntersectionObserver that is told what is on screen
+    const directory = (files, use, { uitype = 'media_season', frame = async (link) => 'frame of ' + link } = {}) => {
+        const page = { asked: [], open_films: [], observed: new Set() };
+        const icons = files.map(() => ({ src: 'icon', classes: [], classList: { add(name) { icons.find((icon) => icon.classList == this).classes.push(name); } } }));
+        const rows = files.map(([link, size = '1', date = '1'], i) =>
+            ({ cells: [link, size, date].map((sort) => ({ dataset: { sort }, querySelector: () => icons[i] })) }));
+        page.icons = icons;
+        page.scroll = (...indexes) => page.on_change(icons.map((target, i) => ({ target, isIntersecting: indexes.includes(i) })).filter(({ target }) => page.observed.has(target)));
+        return with_globals({
+            IntersectionObserver: class {
+                constructor(callback) { page.on_change = callback; }
+                observe(icon) { page.observed.add(icon); }
+                unobserve(icon) { page.observed.delete(icon); }
+            },
+            film_frame: (link) => { page.asked.push(link); return frame(link); },
+            dom: () => page.open_films,
+        }, async () => {
+            page.open = () => setup_previews(rows, uitype);
+            page.open();
+            try { await use(page); } finally { forget_previews(); }
+        });
+    };
+    const sources = (page) => page.icons.map((icon) => icon.src).join();
+
+    QUnit.module('setup_previews', { beforeEach: () => forget_previews() }, function() {
+        QUnit.test('nothing in a default directory', (assert) => directory([['a.mkv']], async ({ icons, observed }) => {
+            assert.equal(observed.size, 0);
+            assert.equal(icons[0].classes.length, 0);
+        }, { uitype: 'default' }));
+        QUnit.test('only the films, only on screen, once', (assert) => directory([['a.mkv'], ['b.txt'], ['c.MP4'], ['d.avi'], ['e/']], async (page) => {
+            assert.equal(page.icons.map((icon) => icon.classes.join()).join('|'), 'preview||preview|preview|');
+            assert.equal(page.asked.length, 0, 'nothing before it is on screen');
+            page.scroll(0, 1, 2);
+            await settled();
+            assert.equal(sources(page), 'frame of a.mkv,icon,frame of c.MP4,icon,icon');
+            page.scroll(3);
+            page.scroll(0, 2, 3);
+            await settled();
+            assert.equal(page.asked.join(), 'a.mkv,c.MP4,d.avi');
+        }));
+        QUnit.test('kept by the browser, until the film changes', (assert) => {
+            const files = [['a.mkv', '10', '20']];
+            return directory(files, async (page) => {
+                page.scroll(0);
+                await settled();
+                page.icons[0].src = 'icon';
+                page.open();
+                assert.equal(sources(page), 'frame of a.mkv');
+                assert.equal(page.observed.size, 0);
+                files[0] = ['a.mkv', '10', '21'];
+                await directory(files, async (changed) => assert.equal(changed.observed.size, 1));
+            });
+        });
+        QUnit.test('one at a time, and not the ones that left the screen', (assert) => {
+            let running = 0, most = 0;
+            const frame = async () => { most = Math.max(most, ++running); await settled(); running--; return 'frame'; };
+            return directory([['a.mkv'], ['b.mkv'], ['c.mkv']], async (page) => {
+                page.scroll(0, 1);
+                page.scroll(1, 2);
+                page.scroll(2);
+                for (let i = 0; i < 5; i++) { await settled(); }
+                assert.equal(page.asked.join(), 'a.mkv,c.mkv');
+                assert.equal(most, 1);
+            }, { frame });
+        });
+        QUnit.test('none while a film is open, then again', (assert) => directory([['a.mkv']], async (page) => {
+            page.open_films = ['player'];
+            page.scroll(0);
+            await settled();
+            assert.equal(page.asked.length, 0);
+            page.open_films = [];
+            page.scroll(0);
+            await settled();
+            assert.equal(page.asked.join(), 'a.mkv');
+        }));
+        QUnit.test('a film that fails does not stop the others, and is not kept', (assert) => directory([['a.avi'], ['b.mkv']], async (page) => {
+            page.scroll(0, 1);
+            await settled();
+            assert.equal(sources(page), 'icon,frame of b.mkv');
+            page.open();
+            assert.equal(page.observed.size, 1);
+        }, { frame: async (link) => { if (link == 'a.avi') { throw new Error('codec'); } return 'frame of ' + link; } }));
+    });
+
+    QUnit.module('keep_preview', function() {
+        QUnit.test('forget_previews, only them', function(assert) {
+            localStorage.setItem('of another page', 'a');
+            keep_preview(PREVIEW_KEY + 'a', 'frame');
+            forget_previews();
+            assert.equal(localStorage.getItem(PREVIEW_KEY + 'a'), null);
+            assert.equal(localStorage.getItem('of another page'), 'a');
+            localStorage.removeItem('of another page');
+        });
+        QUnit.test('starts again when there is no more room', function(assert) {
+            keep_preview(PREVIEW_KEY + 'big', 'x'.repeat(4e6));
+            const store = Object.getPrototypeOf(localStorage), original = store.setItem;
+            store.setItem = function(key, value) { // a browser does it by itself, node does not
+                if (Object.keys(this).some((other) => other.endsWith('big'))) { throw new Error('QuotaExceededError'); }
+                original.call(this, key, value);
+            };
+            try { keep_preview(PREVIEW_KEY + 'new', 'frame'); } finally { store.setItem = original; }
+            assert.equal(localStorage.getItem(PREVIEW_KEY + 'big'), null);
+            assert.equal(localStorage.getItem(PREVIEW_KEY + 'new'), 'frame');
+            forget_previews();
+        });
+    });
+
+    QUnit.module('film_frame', function() {
+        // a <video> that answers `src` with an event, and a <canvas>
+        const with_film = ({ on_src = 'loadeddata', ...size }, use) => {
+            const listeners = {}, log = [];
+            const video = {
+                videoWidth: 1920, videoHeight: 800, ...size,
+                addEventListener: (name, listener) => { listeners[name] = listener; },
+                set src(link) { log.push('open'); Promise.resolve().then(() => listeners[on_src]?.()); },
+                removeAttribute: (name) => log.push('no ' + name), load: () => log.push('stop'),
+            };
+            const canvas = (props) => ({ ...props, getContext: () => ({ drawImage: (from, ...place) => log.push('draw ' + place.join()) }), toDataURL: () => 'data:' });
+            return with_globals({
+                el: (tag, props) => tag == 'video' ? video : canvas(props),
+                range_reader: (link) => link, FRAME_INSIDE: { mkv: async (read) => { log.push('read ' + read); return new Uint8Array(1); } },
+            }, () => use(log));
+        };
+        QUnit.test('small, then the decoder is free', (assert) => with_film({}, async (log) => {
+            assert.equal(await film_frame('a.mkv'), 'data:');
+            assert.equal(log.join('|'), 'read a.mkv|open|draw 0,0,240,100|no src|stop');
+        }));
+        QUnit.test('cannot be played', (assert) => with_film({ on_src: 'error' }, async (log) => {
+            await assert.rejects(film_frame('a.mkv'), /cannot be played/);
+            assert.equal(log.slice(-2).join('|'), 'no src|stop');
+        }));
+        QUnit.test('no answer', (assert) => with_globals({ PREVIEW_TIMEOUT_MS: 1 }, () => with_film({ on_src: 'nothing' }, async (log) => {
+            await assert.rejects(film_frame('a.mkv'), /no answer/);
+            assert.equal(log[log.length - 1], 'stop');
+        })));
+        QUnit.test('a format without index asks nothing', (assert) => with_film({}, async (log) => {
+            await assert.rejects(film_frame('a.avi'), /no preview of this format/);
+            assert.equal(log.length, 0);
+        }));
+    });
+
+    // films of 30 key frames, one per second, each filled with its number
+    const FRAMES = [...Array(30).keys()], SIZE = 5000;
+    const reader_of = (film) => {
+        const read = async (at, size) => { read.asked += size; return film.subarray(at, at + size); };
+        return Object.assign(read, { asked: 0 });
+    };
+
+    QUnit.module('mkv_frame', function() {
+        const write = (id, ...parts) => mkv_write(MKV_ID[id], ...parts), number = bytes_of_number;
+        const film = ({ has_relative = true, in_group = false } = {}) => {
+            const track = (id, type) => write('track', write('track_number', [id]), write('track_type', [type]), write('codec', [id]));
+            const block = (id, fill, size) => {
+                const content = [[0x80 | id, 1, 2, 0], new Uint8Array(size).fill(fill)];
+                return in_group ? write('block_group', write('block', ...content)) : write('simple_block', ...content);
+            };
+            const sound = joined(write('timestamp', [9]), block(1, 0xFF, 100));
+            const clusters = FRAMES.map((i) => write('cluster', sound, block(2, i, SIZE)));
+            const info = write('info', write('timestamp_scale', number(1e6))), tracks = write('tracks', track(1, 2), track(2, 1));
+            const seek = (id, at) => write('seek', write('seek_id', number(MKV_ID[id])), write('seek_position', number(at)));
+            const seek_size = joined(write('seek_head', seek('info', 0), seek('tracks', 0), seek('cues', 0))).length;
+            const start = seek_size + info.length + tracks.length;
+            const cues = write('cues', ...FRAMES.map((i) => write('cue_point', write('cue_time', number(i * 1000)),
+                ...[1, 2].map((id) => write('cue_positions', write('cue_track', [id]), write('cue_cluster', number(start + i * clusters[0].length)),
+                    has_relative ? write('cue_relative', number(id == 2 ? sound.length : 0)) : [])))));
+            return joined(mkv_write(0x1A45DFA3, [7]), write('segment',
+                write('seek_head', seek('info', seek_size), seek('tracks', seek_size + info.length), seek('cues', start + clusters[0].length * 30)), info, tracks, ...clusters, cues));
+        };
+        const check = async (assert, options) => {
+            const read = reader_of(film(options)), one = await mkv_frame(read);
+            const [head, segment] = mkv_elements(one);
+            assert.equal(head.data.join(), '7', 'the head of the film');
+            const tracks = mkv_children(mkv_child(segment.data, MKV_ID.tracks), MKV_ID.track);
+            assert.equal(tracks.map((track) => mkv_child(track, MKV_ID.track_number).join()).join('|'), '2', 'only the picture');
+            const cluster = mkv_child(segment.data, MKV_ID.cluster), block = mkv_child(cluster, MKV_ID.simple_block);
+            assert.equal(mkv_child(cluster, MKV_ID.timestamp).join(), '0');
+            assert.equal(block.subarray(0, 4).join(), [0x82, 0, 0, 0x80].join(), 'track, time, key frame');
+            assert.equal(block.length, 4 + SIZE);
+            assert.ok(block.subarray(4).every((byte) => byte == 3), 'the frame at a tenth');
+            return read.asked;
+        };
+        QUnit.test('one frame at a tenth of the film', (assert) => check(assert));
+        QUnit.test('in a group', (assert) => check(assert, { in_group: true }));
+        QUnit.test('an old film, without the place in the cluster', (assert) => check(assert, { has_relative: false }));
+        QUnit.test('no index, not a film', async function(assert) {
+            await assert.rejects(mkv_frame(reader_of(new Uint8Array(9999))), /no index/);
+            await assert.rejects(mkv_frame(reader_of(new Uint8Array())), /no index/);
+        });
+    });
+
+    QUnit.module('mp4_frame', function() {
+        const box = mp4_write, table = (id, ...values) => box(id, ...[0, ...values].map(bytes_of_number));
+        const header = (type) => box('hdlr', new Uint8Array(8), new TextEncoder().encode(type));
+        const trak = (type, id, ...tables) => box('trak', table('tkhd', id), box('edts', [1]),
+            box('mdia', table('mdhd', 0, 0, 1000, 0), header(type), box('minf', box('vmhd', [2]), box('dinf', [3]), box('stbl', ...tables))));
+        const film = (...key_frames) => {
+            const frames = FRAMES.map((i) => new Uint8Array(SIZE + i).fill(i)), mdat = box('mdat', ...frames);
+            const samples = [table('stsd', 42), table('stts', 1, 30, 1000), table('ctts', 0), table('stsc', 1, 1, 30, 1),
+                table('stsz', 0, 30, ...frames.map((frame) => frame.length)), table('stco', 1, 8)];
+            return joined(mdat, box('moov', table('mvhd', 0, 0, 600), trak('soun', 1), trak('vide', 2, ...samples, key_frames.length ? table('stss', key_frames.length, ...key_frames) : [])));
+        };
+        const check = async (assert, expected, ...key_frames) => {
+            const read = reader_of(film(...key_frames)), one = await mp4_frame(read);
+            const moov = mp4_child(one, 'moov'), traks = mp4_children(moov, 'trak'), stbl = mp4_child(traks[0], 'mdia', 'minf', 'stbl');
+            assert.equal(traks.length, 1, 'only the picture');
+            assert.equal(mp4_type(traks[0]), 'vide');
+            assert.equal(number_at(mp4_child(stbl, 'stsd'), 4), 42, 'the codec');
+            assert.equal(mp4_child(traks[0], 'edts'), undefined, 'starts at once');
+            const samples = mp4_samples(stbl);
+            assert.equal(samples.map(({ size, time, duration }) => [size, time, duration].join()).join('|'), [SIZE + expected, 0, 1000].join());
+            const frame = one.subarray(samples[0].at, samples[0].at + samples[0].size);
+            assert.ok(frame.length == SIZE + expected && frame.every((byte) => byte == expected), 'its bytes');
+            assert.ok(read.asked < SIZE * 2, 'asked ' + read.asked);
+        };
+        QUnit.test('the key frame at a tenth of the film', (assert) => check(assert, 7, 1, 8, ...FRAMES.slice(10, 20)));
+        QUnit.test('all are key frames', (assert) => check(assert, 3));
+        QUnit.test('no index, not a film', async function(assert) {
+            await assert.rejects(mp4_frame(reader_of(joined(box('moov', trak('vide', 1))))), /no index/, 'made of fragments');
+            await assert.rejects(mp4_frame(reader_of(joined(box('moov', trak('soun', 1))))), /no index/, 'sound only');
+            await assert.rejects(mp4_frame(reader_of(new Uint8Array(99))), /no index/);
+        });
+    });
+}
+
+if (typeof window !== 'undefined') {
+    window.dyn_scripts[document.currentScript.src] = dynamic_script_load([base + 'main.js'])
+    .then(() => dynamic_script_load([base + 'video.js'])).then(previews_tests);
+}
