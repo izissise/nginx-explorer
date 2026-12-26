@@ -497,7 +497,9 @@ function tile_film(link, icon) {
     const video = el('video', { muted: true, preload: 'auto', className: 'fileicon', src: encodeURIComponent(link) });
     let from; // the start is often black
     video.onloadedmetadata = () => {
-        video.currentTime = from = video.duration / 10;
+        const { seekable } = video;
+        from = seekable.length ? seekable.end(0) / 10 : 3;
+        if (seekable.length) { video.currentTime = from; } // not in a film without index
         video.play().catch(log_failure(link));
     };
     video.ontimeupdate = () => {
