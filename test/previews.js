@@ -28,6 +28,7 @@ function previews_tests() {
                 unobserve(icon) { page.observed.delete(icon); }
             },
             film_frame: (link) => { page.asked.push(link); return frame(link); },
+            photo_preview: async (link, size) => { page.asked.push(link); return 'photo of ' + size; },
             dom: () => page.open_films,
         }, async () => {
             page.open = () => setup_previews(rows, uitype);
@@ -53,6 +54,13 @@ function previews_tests() {
             await settled();
             assert.equal(page.asked.join(), 'a.mkv,c.MP4,d.avi');
         }));
+        QUnit.test('photos too, on any TV', async function(assert) {
+            await with_globals({ Hisense: {}, VideoDecoder: undefined }, () => directory([['a.JPG', '7'], ['b.mkv'], ['c.webp', '8']], async (page) => {
+                page.scroll(0, 1, 2);
+                await settled();
+                assert.equal(sources(page), 'photo of 7,icon,photo of 8');
+            }));
+        });
         QUnit.test('kept by the browser, until the film changes', (assert) => {
             const files = [['a.mkv', '10', '20']];
             return directory(files, async (page) => {
@@ -190,6 +198,72 @@ function previews_tests() {
             await assert.rejects(film_frame('a.avi'), /no preview of this format/);
             assert.equal(log.length, 0);
         }));
+    });
+
+    QUnit.module('photos', function() {
+        // a .jpg from a camera: its tags are numbers of 2 (type 3) or 4 bytes (type 4), written from the left or from the right
+        const camera_photo = ({ small = [], orientation = 1, is_little = false, before = [] }) => {
+            const number = (value, size) => { const bytes = bytes_of_number(value).slice(4 - size); return is_little ? bytes.reverse() : bytes; };
+            const tag = (id, value, size) => [...number(id, 2), ...number(size == 2 ? 3 : 4, 2), ...number(1, 4), ...number(value, size), ...Array(4 - size).fill(0)];
+            const tags = (next, ...all) => [...number(all.length, 2), ...all.flatMap((one) => one), ...number(next, 4)];
+            const first = (next) => tags(next, tag(0x0100, 9, 4), tag(0x0112, orientation, 2)), second = 8 + first(0).length;
+            const place = (at) => tags(0, tag(0x0201, at, 4), tag(0x0202, small.length, 4)), at = second + place(0).length;
+            const exif = [...(is_little ? [0x49, 0x49, 42, 0] : [0x4D, 0x4D, 0, 42]), ...number(8, 4), ...first(small.length ? second : 0), ...(small.length ? [...place(at), ...small] : [])];
+            const part = (type, ...content) => [0xFF, type, ...bytes_of_number(content.length + 2).slice(2), ...content];
+            return new Uint8Array([0xFF, 0xD8, ...before.flatMap((text) => part(0xE1, ...new TextEncoder().encode(text))), ...part(0xE1, 0x45, 0x78, 0x69, 0x66, 0, 0, ...exif), 0xFF, 0xDA, 1, 2, 3]);
+        };
+        QUnit.test('exif_of', function(assert) {
+            const check = (photo, ...expected) => { const { small, turns } = exif_of(photo); assert.deepEqual([small && small.join(), turns], expected); };
+            for (const is_little of [false, true]) {
+                check(camera_photo({ is_little, small: [5, 6, 7] }), '5,6,7', 0);
+                check(camera_photo({ is_little, small: [5, 6, 7], orientation: 6 }), '5,6,7', 1);
+            }
+            check(camera_photo({ small: [5], orientation: 3, before: ['http://ns.adobe.com/xap/1.0/', 'x'] }), '5', 2);
+            check(camera_photo({ small: [5], orientation: 8 }), '5', 3);
+            check(camera_photo({}), undefined, 0);
+            check(new Uint8Array([0xFF, 0xD8, 0xFF, 0xDB, 0, 4, 1, 2, 0xFF]), undefined, undefined);
+            check(new TextEncoder().encode('\x89PNG, or anything'), undefined, undefined);
+            check(new Uint8Array(), undefined, undefined);
+        });
+        // [bytes asked, bytes shown, its size]
+        const preview_of = async (photo, size) => {
+            const log = [];
+            await with_globals({
+                range_reader: () => async (at, size) => { log.push(at + '-' + size); return photo.subarray(at, at + size); },
+                Blob: class { constructor([bytes]) { log.push(bytes.length); } },
+                URL: { createObjectURL: () => 'url', revokeObjectURL: () => log.push('freed') },
+                el: () => ({ naturalWidth: 160, naturalHeight: 120, decode: async () => {} }), turned: () => 'turned',
+                small_picture: (img, shape) => (img == 'turned' ? 'turned ' : '') + shape,
+            }, async () => { log.push(await photo_preview('a.jpg', size).catch((error) => error.message)); });
+            return log.join();
+        };
+        QUnit.test('photo_preview, never reads a big photo', async function(assert) {
+            const photo = camera_photo({ small: Array(500).fill(1), orientation: 6 });
+            assert.equal(await preview_of(photo, '8000000'), '0-66000,500,freed,turned 1.3333333333333333');
+            assert.equal(await preview_of(camera_photo({ small: [1] }), '8000000'), '0-66000,1,freed,0.75');
+            assert.equal(await preview_of(camera_photo({}), '8000000'), '0-66000,a big photo without a small one inside');
+            assert.equal(await preview_of(new Uint8Array(1000), '1000'), '0-1000,1000,freed,0.75', 'a small one is read whole');
+        });
+        QUnit[typeof window == 'undefined' ? 'skip' : 'test']('photo_preview, a real one', async function(assert) { // in a browser
+            // red on the left, blue on the right
+            const canvas = el('canvas', { width: 160, height: 120 }), context = canvas.getContext('2d');
+            context.fillStyle = '#f00'; context.fillRect(0, 0, 80, 120); context.fillStyle = '#00f'; context.fillRect(80, 0, 80, 120);
+            const small = new Uint8Array(await (await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg'))).arrayBuffer());
+            const seen = async (orientation) => {
+                let img;
+                const photo = camera_photo({ small, orientation });
+                await with_globals({ range_reader: () => async () => photo }, async () => { img = el('img', { src: await photo_preview('a.jpg', 5e6) }); });
+                await img.decode();
+                const { width, height } = img, shown = el('canvas', { width, height }).getContext('2d');
+                shown.drawImage(img, 0, 0);
+                const color = (x, y) => { const [red, , blue] = shown.getImageData(x, y, 1, 1).data; return red > blue ? 'red' : 'blue'; };
+                return [width, height, 'left ' + color(9, height / 2), 'right ' + color(width - 9, height / 2), 'top ' + color(width / 2, 9), 'bottom ' + color(width / 2, height - 9)].join();
+            };
+            assert.ok(/^240,180,left red,right blue/.test(await seen(1)));
+            assert.ok(/^240,180,left blue,right red/.test(await seen(3)));
+            assert.ok(/^240,320,.*top red,bottom blue$/.test(await seen(6)));
+            assert.ok(/^240,320,.*top blue,bottom red$/.test(await seen(8)));
+        });
     });
 
     QUnit.module('on a Hisense TV', function() {

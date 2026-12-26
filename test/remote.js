@@ -285,8 +285,8 @@ function remote_tests() {
                 const speeds = TV_SPEEDS.map(() => { press('ArrowDown'); return screen().querySelector('video').playbackRate; });
                 assert.deepEqual(speeds, [1.25, 1.5, 2, 1]);
                 const holds = [0, 400, TV_HOLD_MS + 100, TV_HOLD_MS + 150].map((timeStamp, i) => { remote_keys.Enter({ repeat: i > 0, timeStamp }); return vlc.length; });
-                assert.deepEqual([...holds, ...vlc], navigator.userAgent.includes('Android') ? [0, 0, 1, 1, 'b.mkv'] : [0, 0, 0, 0], 'OK held: VLC, where there is one');
-                assert.ok(navigator.userAgent.includes('Android') == is_paused);
+                assert.deepEqual([...holds, ...vlc], has_vlc() ? [0, 0, 1, 1, 'b.mkv'] : [0, 0, 0, 0], 'OK held: VLC, where there is one');
+                assert.ok(has_vlc() == is_paused);
                 globalThis.Hisense = {};
                 assert.deepEqual([1, 2].map(() => { press('ArrowDown'); return screen().querySelector('video').playbackRate; }), [2, 1], 'only the speeds this TV has');
                 delete globalThis.Hisense;
@@ -335,8 +335,14 @@ function remote_tests() {
                 press('Enter');
                 press('ArrowRight'); press('ArrowLeft'); press('ArrowLeft');
                 assert.ok(screen().querySelector('img').src.endsWith('/photo%201.png'), 'stops at the first image');
+                assert.equal(screen().querySelector('.tv_bar').innerText.replace(/\s+/g, ' '), 'photo 1.png1 / 2 ◀ ▶', 'says which one');
                 press('Backspace');
                 assert.equal(at(), 'photo 1.png', 'on the tile of the last image seen');
+
+                add_vlc_buttons();
+                const buttons = [...dom('#ftbody [title="play in VLC"]')];
+                assert.equal(buttons.length, has_vlc() ? 2 : 0, 'the normal list: one for each film');
+                if (has_vlc()) { buttons[1].click(); assert.equal(vlc.pop(), 'b.mkv'); }
             } finally {
                 Object.assign(window, real);
                 document.documentElement.classList.remove('mouse');

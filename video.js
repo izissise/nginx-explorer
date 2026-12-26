@@ -608,14 +608,16 @@ function vobsub_picture(bytes, header) {
     return { width: screen_width, height: screen_height, is_stretched: true, parts: [{ x: left, y: top, width, height, pixels }] };
 }
 
-/* Previews: a frame of each film in place of its icon, made by the browser and kept in it */
+/* Previews: a frame of each film and a small copy of each photo in place of their icons, made by the browser and kept in it */
 
 var PREVIEW_WIDTH = 240;
 var PREVIEW_TIMEOUT_MS = 20000;
 var PREVIEW_KEY = 'ngxp preview ';
+var PHOTO_SMALL_BYTES = 2e5; // read whole, the others never are
+var PHOTO_START_BYTES = 66000; // the part with the small copy has 64 KB at most
 var MKV_CLUSTER_START_BYTES = 65536; // enough to find its first key frame
 
-// Asks the server as little as possible: once per film, only the ones on screen, one at a time, none while a film is open
+// Asks the server as little as possible: once per file, only the ones on screen, one at a time, none while a film or a photo is open
 function setup_previews(rows, uitype) {
     if (uitype == 'default') { return; }
     const has_pixels = !is_hisense() || typeof VideoDecoder != 'undefined'; // else see setup_tile_film()
@@ -625,14 +627,14 @@ function setup_previews(rows, uitype) {
         if (is_working) { return; }
         is_working = true;
         for (const film of on_screen) { // also goes through the ones added meanwhile
-            if (dom('.player').length) { break; }
+            if (dom('.screen').length) { break; }
             on_screen.delete(film);
             observer.unobserve(film.icon);
-            await film_frame(film.link).then((frame) => { film.icon.src = frame; keep(film.key, frame); }).catch(log_failure(film.link));
+            await film.preview().then((frame) => { film.icon.src = frame; keep(film.key, frame); }).catch(log_failure(film.link));
         }
         is_working = false;
     };
-    for (const event of ['fullscreenchange', 'focusin']) { document.addEventListener(event, work); } // goes on after a film
+    for (const event of ['fullscreenchange', 'focusin']) { document.addEventListener(event, work); } // goes on once it is closed
     const films = new Map();
     const observer = new IntersectionObserver((entries) => {
         for (const { target, isIntersecting } of entries) { on_screen[isIntersecting ? 'add' : 'delete'](films.get(target)); }
@@ -640,20 +642,63 @@ function setup_previews(rows, uitype) {
     });
     for (const { cells } of rows) {
         const [link, size, date] = [...cells].map((cell) => cell.dataset.sort);
-        if (!FILM_EXTENSIONS.includes(file_ext(link))) { continue; }
+        const is_film = FILM_EXTENSIONS.includes(file_ext(link));
+        if (!is_film && !IMAGE_EXTENSIONS.includes(file_ext(link))) { continue; }
         const icon = cells[0].querySelector('.fileicon');
-        const key = PREVIEW_KEY + [document.location.pathname + link, size, date].join(' '); // another one when the film changes
+        const key = PREVIEW_KEY + [document.location.pathname + link, size, date].join(' '); // another one when the file changes
         const kept = localStorage.getItem(key);
         icon.classList.add('preview');
         if (kept) { icon.src = kept; continue; }
-        films.set(icon, { icon, link, key });
-        if (has_pixels) { observer.observe(icon); }
+        films.set(icon, { icon, link, key, preview: () => is_film ? film_frame(link) : photo_preview(link, size) });
+        if (has_pixels || !is_film) { observer.observe(icon); }
     }
 }
 
 // these TVs give the pixels of a <video> to no page
 function is_hisense() {
     return typeof Hisense != 'undefined';
+}
+
+async function photo_preview(link, size) {
+    const is_small = size <= PHOTO_SMALL_BYTES;
+    const start = await range_reader(link)(0, is_small ? size : PHOTO_START_BYTES);
+    const { small, turns } = is_small ? { small: start } : exif_of(start);
+    if (!small) { throw new Error('a big photo without a small one inside'); }
+    const url = URL.createObjectURL(new Blob([small])), img = el('img', { src: url });
+    try {
+        await img.decode();
+        const { naturalWidth: width, naturalHeight: height } = img;
+        return small_picture(turns ? turned(img, width, height, turns) : img, turns % 2 ? width / height : height / width) || await Promise.reject(new Error('a blank photo'));
+    } finally { URL.revokeObjectURL(url); }
+}
+
+// Cameras and phones put a small copy at the start of a .jpg, that is not turned like the photo is: { small, turns }, in quarters
+// Format: https://www.media.mit.edu/pia/Research/deepview/exif.html
+function exif_of(bytes) {
+    const EXIF = 0xE1, HEADER = 10, ORIENTATION = 0x0112, SMALL_AT = 0x0201, SMALL_SIZE = 0x0202, TURNS = { 3: 2, 6: 1, 8: 3 };
+    let at = 2; // from part to part: FF, type, size (2 bytes)
+    while (bytes[at] == 0xFF && !(bytes[at + 1] == EXIF && utf8(bytes.subarray(at + 4, at + 8)) == 'Exif')) { at += 2 + number_at(bytes, at + 2, 2); }
+    if (bytes[at] != 0xFF) { return {}; }
+
+    const exif = bytes.subarray(at + HEADER), view = new DataView(exif.buffer, exif.byteOffset), is_little = exif[0] == 0x49; // I for Intel
+    const read_tags = (at) => {
+        const count = view.getUint16(at, is_little), tags = { next: view.getUint32(at + 2 + count * 12, is_little) };
+        for (let i = 0, tag = at + 2; i < count; i++, tag += 12) {
+            const is_short = view.getUint16(tag + 2, is_little) == 3;
+            tags[view.getUint16(tag, is_little)] = is_short ? view.getUint16(tag + 8, is_little) : view.getUint32(tag + 8, is_little);
+        }
+        return tags;
+    };
+    const photo = read_tags(view.getUint32(4, is_little)), small = photo.next ? read_tags(photo.next) : {};
+    return { small: small[SMALL_AT] && exif.subarray(small[SMALL_AT], small[SMALL_AT] + small[SMALL_SIZE]), turns: TURNS[photo[ORIENTATION]] || 0 };
+}
+
+function turned(img, width, height, turns) {
+    const canvas = el('canvas', turns % 2 ? { width: height, height: width } : { width, height }), context = canvas.getContext('2d');
+    context.translate(canvas.width / 2, canvas.height / 2);
+    context.rotate(turns * Math.PI / 2);
+    context.drawImage(img, -width / 2, -height / 2);
+    return canvas;
 }
 
 async function film_frame(link) {

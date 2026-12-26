@@ -13,17 +13,23 @@ function is_tv({ userAgent, maxTouchPoints }, has_mouse) {
     return !maxTouchPoints && (userAgent.includes('Android') || !has_mouse);
 }
 
+function has_mouse() {
+    return matchMedia('(any-hover: hover)').matches;
+}
+
+function is_tv_page() {
+    return (localStorage.getItem(TV_KEY) || (is_tv(navigator, has_mouse()) ? 'yes' : 'no')) == 'yes';
+}
+
 function toggle_tv() {
     localStorage.setItem(TV_KEY, document.documentElement.classList.contains('tv') ? 'no' : 'yes');
     reload_page();
 }
 
 function setup_tv() {
-    const is_real_tv = is_tv(navigator, matchMedia('(any-hover: hover)').matches);
     // having no mouse is only a hint: the 🛋️ button stays, to leave these pages on a computer
     dom('#menu input[title="TV mode"]')[0].classList.toggle('hide', is_tv(navigator, true));
-    const is_wanted = localStorage.getItem(TV_KEY) || (is_real_tv ? 'yes' : 'no');
-    if (is_wanted == 'no') { return; }
+    if (!is_tv_page()) { add_vlc_buttons(); return; }
 
     const { pathname } = document.location;
     document.documentElement.classList.add('tv');
@@ -39,7 +45,7 @@ function setup_tv() {
 
     document.addEventListener('keydown', on_remote_key);
     document.addEventListener('click', on_tile_click);
-    if (is_real_tv) { setup_cursor_remote(); } else { setup_mouse(); }
+    if (is_tv(navigator, has_mouse())) { setup_cursor_remote(); } else { setup_mouse(); }
 
     const last_tile = sessionStorage.getItem(TV_LAST_TILE_KEY + pathname);
     focus_on(tiles().find((tile) => tile.dataset.link == last_tile) || tiles()[0] || focusable()[0]);
@@ -216,15 +222,20 @@ function open_screen(screen, keys, on_close) {
 
 function open_image_on_tv(tile) {
     const images = tiles().filter(({ dataset }) => IMAGE_EXTENSIONS.includes(file_ext(dataset.link)));
-    const img = el('img');
+    const img = el('img'), title = el('span'), keys = el('span');
+    const screen = el('div', {}, [img, el('div', { className: 'tv_bar' }, [title, keys])]);
     let current = images.indexOf(tile);
     const show = (index) => {
         if (!images[index]) { return; } // before the first one or after the last one
         current = index;
-        img.src = encodeURIComponent(images[index].dataset.link);
+        const { link } = images[index].dataset;
+        img.src = encodeURIComponent(link);
+        title.innerText = link;
+        keys.innerText = '{0} / {1}   ◀ ▶'.format(index + 1, images.length);
     };
     show(current);
-    open_screen(el('div', {}, [img]), keys_for({
+    hide_bar_when_idle(screen);
+    open_screen(screen, keys_for({
         previous_image: () => show(current - 1),
         next_image: () => show(current + 1),
     }), () => images[current]);
@@ -320,7 +331,19 @@ function is_pointed() {
 
 // Android TVs may have it, and computers. The other TVs do not
 function has_vlc() {
-    return navigator.userAgent.includes('Android') || is_pointed() && !is_tv(navigator, true);
+    return navigator.userAgent.includes('Android') || has_mouse() && !is_tv(navigator, true);
+}
+
+function vlc_button(onclick = null) {
+    return el('input', { type: 'button', value: '🎞️', title: 'play in VLC', onclick });
+}
+
+// in the normal list
+function add_vlc_buttons() {
+    if (!has_vlc()) { return; }
+    for (const tile of tiles().filter(is_playable)) {
+        tile.after(vlc_button(() => play_in_vlc(tile.dataset.link)));
+    }
 }
 
 // shortcut: a Hisense TV plays files at 2x whatever is asked above 1x; it has all speeds with MediaSource, for films rewritten as fragmented mp4
@@ -335,7 +358,7 @@ function film_bar(link) {
         title: el('span', { innerText: link }),
         speed: el('input', { type: 'button', title: 'speed' }),
         subtitles: el('input', { type: 'button', title: 'subtitles' }),
-        ...(is_pointed() && has_vlc() ? { vlc: el('input', { type: 'button', value: 'VLC', title: 'play in VLC' }) } : {}),
+        ...(is_pointed() && has_vlc() ? { vlc: vlc_button() } : {}),
         time: el('span'),
         progress: el('progress'),
         keys: el('span', { innerText: '◀ ▶ 10 s   ▲ 💬   ▼ ⏩   OK ⏯' + (has_vlc() ? '   hold OK: VLC' : '') + (has_colors ? '' : '   0 ⏹') },
@@ -357,14 +380,14 @@ function draw_film_bar({ time, progress, speed, note }, video, at, loader) {
     video.parentNode.classList.toggle('awake', video.paused || is_music || video.error); // the bar stays
 }
 
-function hide_bar_when_idle(player) {
+function hide_bar_when_idle(screen) {
     let timer;
     const wake = () => {
-        player.classList.remove('idle');
+        screen.classList.remove('idle');
         clearTimeout(timer);
-        timer = setTimeout(() => player.classList.add('idle'), TV_BAR_VISIBLE_MS);
+        timer = setTimeout(() => screen.classList.add('idle'), TV_BAR_VISIBLE_MS);
     };
-    for (const event of ['mousemove', 'click', 'keydown', 'touchstart']) { player.addEventListener(event, wake); }
+    for (const event of ['mousemove', 'click', 'keydown', 'touchstart']) { screen.addEventListener(event, wake); }
     wake();
 }
 
@@ -499,7 +522,7 @@ function setup_tile_film() {
     document.addEventListener('focusin', ({ target }) => {
         clearTimeout(timer);
         if (video) { close_video(video); video.remove(); }
-        const icon = target.querySelector('.preview');
+        const icon = FILM_EXTENSIONS.includes(file_ext(target.dataset.link || '')) && target.querySelector('.preview');
         timer = icon && setTimeout(() => {
             if (!icon.src.startsWith('data:')) { video = tile_film(target.dataset.link, icon); }
         }, TILE_FILM_AFTER_MS);

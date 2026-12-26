@@ -290,7 +290,7 @@ function setup_files() {
         el('code', { innerText: "wget -r -c -nH --no-parent --reject 'index.html*' '{0}'".format(document.location) }) // TODO wget add cookie if logged in
     ], { 'class': 'form hide' });
     body.insertBefore(wgetcode, body.firstChild);
-    setup_previews(entries, uitype);
+    if (is_tv_page()) { setup_previews(entries, uitype); }
 }
 
 
