@@ -122,7 +122,8 @@ function previews_tests() {
 
     QUnit.module('film_frame', function() {
         // a <video> that answers `src` with an event, and a <canvas>
-        const with_film = ({ on_src = 'loadeddata', ...size }, use) => {
+        // colors: of the 2 pixels a canvas has once the film is drawn, then once its WebGL copy is
+        const with_film = ({ on_src = 'loadeddata', colors = [[1, 2]], ...size }, use) => {
             const listeners = {}, log = [];
             const video = {
                 videoWidth: 1920, videoHeight: 800, ...size,
@@ -130,16 +131,34 @@ function previews_tests() {
                 set src(link) { log.push('open'); Promise.resolve().then(() => listeners[on_src]?.()); },
                 removeAttribute: (name) => log.push('no ' + name), load: () => log.push('stop'),
             };
-            const canvas = (props) => ({ ...props, getContext: () => ({ drawImage: (from, ...place) => log.push('draw ' + place.join()) }), toDataURL: () => 'data:' });
+            const canvas = (props) => ({ ...props, toDataURL: () => 'data:', getContext: () => ({
+                drawImage: (from, ...place) => log.push('draw ' + (from == video ? '' : from + ' ') + place.join()),
+                getImageData: () => ({ data: new Uint8ClampedArray(Uint32Array.from(colors.shift()).buffer) }),
+            }) });
             return with_globals({
                 el: (tag, props) => tag == 'video' ? video : canvas(props),
-                range_reader: (link) => link, FRAME_INSIDE: { mkv: async (read) => { log.push('read ' + read); return new Uint8Array(1); } },
+                range_reader: (link) => link, webgl_copy: () => 'copy', FRAME_INSIDE: { mkv: async (read) => { log.push('read ' + read); return new Uint8Array(1); } },
             }, () => use(log));
         };
         QUnit.test('small, then the decoder is free', (assert) => with_film({}, async (log) => {
             assert.equal(await film_frame('a.mkv'), 'data:');
             assert.equal(log.join('|'), 'read a.mkv|open|draw 0,0,240,100|no src|stop');
         }));
+        QUnit.test('a canvas that stays black, WebGL has the picture', (assert) => with_film({ colors: [[0, 0], [1, 2]] }, async (log) => {
+            assert.equal(await film_frame('a.mkv'), 'data:');
+            assert.equal(log.join('|'), 'read a.mkv|open|draw 0,0,240,100|draw copy 0,0,240,100|no src|stop');
+        }));
+        QUnit.test('a blank frame is not a preview', (assert) => with_film({ colors: [[7, 7], [7, 7]] }, async (log) => {
+            await assert.rejects(film_frame('a.mkv'), /a blank frame/);
+            assert.equal(log[log.length - 1], 'stop');
+        }));
+        QUnit[document.createElement('canvas').getContext?.('webgl') ? 'test' : 'skip']('webgl_copy, a real one', function(assert) { // in a browser with WebGL
+            const source = el('canvas', { width: 3, height: 2 }), context = source.getContext('2d');
+            const COLORS = ['#ff0000', '#00ff00', '#0000ff', '#ffffff', '#000000', '#ffff00'];
+            COLORS.forEach((color, i) => { context.fillStyle = color; context.fillRect(i % 3, i / 3 | 0, 1, 1); });
+            const copy = webgl_copy(Object.assign(source, { videoWidth: 3, videoHeight: 2 }));
+            assert.deepEqual([...copy.getContext('2d').getImageData(0, 0, 3, 2).data], [...context.getImageData(0, 0, 3, 2).data]);
+        });
         QUnit.test('cannot be played', (assert) => with_film({ on_src: 'error' }, async (log) => {
             await assert.rejects(film_frame('a.mkv'), /cannot be played/);
             assert.equal(log.slice(-2).join('|'), 'no src|stop');
@@ -187,11 +206,10 @@ function previews_tests() {
             assert.equal(head.data.join(), '7', 'the head of the film');
             const tracks = mkv_children(mkv_child(segment.data, MKV_ID.tracks), MKV_ID.track);
             assert.equal(tracks.map((track) => mkv_child(track, MKV_ID.track_number).join()).join('|'), '2', 'only the picture');
-            const cluster = mkv_child(segment.data, MKV_ID.cluster), block = mkv_child(cluster, MKV_ID.simple_block);
+            const cluster = mkv_child(segment.data, MKV_ID.cluster), blocks = mkv_children(cluster, MKV_ID.simple_block);
             assert.equal(mkv_child(cluster, MKV_ID.timestamp).join(), '0');
-            assert.equal(block.subarray(0, 4).join(), [0x82, 0, 0, 0x80].join(), 'track, time, key frame');
-            assert.equal(block.length, 4 + SIZE);
-            assert.ok(block.subarray(4).every((byte) => byte == 3), 'the frame at a tenth');
+            assert.equal(blocks.map((block) => block.subarray(0, 4).join()).join('|'), '130,0,0,128|130,0,40,128|130,0,80,128', 'track, time, key frame');
+            assert.ok(blocks.every((block) => block.length == 4 + SIZE && block.subarray(4).every((byte) => byte == 3)), 'the frame at a tenth');
             return read.asked;
         };
         QUnit.test('one frame at a tenth of the film', (assert) => check(assert));
@@ -222,7 +240,8 @@ function previews_tests() {
             assert.equal(number_at(mp4_child(stbl, 'stsd'), 4), 42, 'the codec');
             assert.equal(mp4_child(traks[0], 'edts'), undefined, 'starts at once');
             const samples = mp4_samples(stbl);
-            assert.equal(samples.map(({ size, time, duration }) => [size, time, duration].join()).join('|'), [SIZE + expected, 0, 1000].join());
+            assert.equal(samples.map(({ size, time, duration }) => [size, time, duration].join()).join('|'), [0, 1000, 2000].map((time) => [SIZE + expected, time, 1000].join()).join('|'));
+            assert.equal(new Set(samples.map(({ at }) => at)).size, 1, 'the frame is there once');
             const frame = one.subarray(samples[0].at, samples[0].at + samples[0].size);
             assert.ok(frame.length == SIZE + expected && frame.every((byte) => byte == expected), 'its bytes');
             assert.ok(read.asked < SIZE * 2, 'asked ' + read.asked);

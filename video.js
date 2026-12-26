@@ -504,10 +504,14 @@ function draw_picture(canvas, video, picture) {
     const stretch = picture.is_stretched ? video.videoWidth / video.videoHeight * picture.height / picture.width : 1;
     Object.assign(canvas, { width: picture.width * stretch, height: picture.height });
     for (const { x, y, width, height, pixels } of picture.parts) {
-        const part = el('canvas', { width, height });
-        part.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer), width), 0, 0);
-        canvas.getContext('2d').drawImage(part, x * stretch, y, width * stretch, height);
+        canvas.getContext('2d').drawImage(canvas_of(width, height, pixels), x * stretch, y, width * stretch, height);
     }
+}
+
+function canvas_of(width, height, pixels) {
+    const canvas = el('canvas', { width, height });
+    canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer), width), 0, 0);
+    return canvas;
 }
 
 // a pixel as canvas stores it, clamped to 0-255
@@ -649,9 +653,7 @@ async function film_frame(link) {
             video.addEventListener('error', () => reject(new Error('cannot be played here')));
             video.src = url;
         });
-        const canvas = el('canvas', { width: PREVIEW_WIDTH, height: PREVIEW_WIDTH * video.videoHeight / video.videoWidth });
-        canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-        return canvas.toDataURL('image/jpeg', 0.6);
+        return small_picture(video, () => video) ?? small_picture(video, webgl_copy) ?? await Promise.reject(new Error('a blank frame'));
     } finally {
         video.removeAttribute('src');
         video.load(); // frees the decoder, a TV may have only one
@@ -659,7 +661,31 @@ async function film_frame(link) {
     }
 }
 
+// nothing when all of it has the same color
+function small_picture(video, source_of) {
+    const width = PREVIEW_WIDTH, height = Math.round(width * video.videoHeight / video.videoWidth);
+    const canvas = el('canvas', { width, height }), context = canvas.getContext('2d');
+    context.drawImage(source_of(video), 0, 0, width, height);
+    const pixels = new Uint32Array(context.getImageData(0, 0, width, height).data.buffer);
+    return pixels.some((pixel) => pixel != pixels[0]) ? canvas.toDataURL('image/jpeg', 0.6) : undefined;
+}
+
+// Firefox for Android draws films black on a canvas, but not here: https://bugzilla.mozilla.org/show_bug.cgi?id=1526207
+function webgl_copy(video) {
+    const { videoWidth: width, videoHeight: height } = video;
+    const gl = el('canvas').getContext('webgl'), texture = gl.createTexture(), pixels = new Uint8Array(width * height * 4);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    gl.getExtension('WEBGL_lose_context')?.loseContext(); // a page may only have a few
+    return canvas_of(width, height, pixels);
+}
+
 // <format>_frame(read) gives a film of one frame. Made of the index and one key frame of the film, all the server has to send.
+// The frame is there 3 times: the decoder of a TV gives black for the first one.
+var FRAME_TIMES = [0, 40, 80];
 
 // the start is often black
 function at_a_tenth(list) {
@@ -682,7 +708,8 @@ async function mkv_frame(read) {
     return joined(head, mkv_write(MKV_ID.segment,
         mkv_write(MKV_ID.info, info),
         mkv_write(MKV_ID.tracks, mkv_write(MKV_ID.track, video)),
-        mkv_write(MKV_ID.cluster, mkv_write(MKV_ID.timestamp, [0]), mkv_write(MKV_ID.simple_block, [0x80 | number, 0, 0, KEY_FRAME], payload))));
+        mkv_write(MKV_ID.cluster, mkv_write(MKV_ID.timestamp, [0]),
+            ...FRAME_TIMES.map((time) => mkv_write(MKV_ID.simple_block, [0x80 | number, 0, time, KEY_FRAME], payload)))));
 }
 
 function mkv_write(id, ...parts) {
@@ -703,7 +730,8 @@ async function mp4_frame(read) {
     const start = joined(mp4_write('ftyp', new TextEncoder().encode('isom\0\0\0\0isom')), mp4_write('mdat', await read(frame.at, frame.size)));
     return joined(start, mp4_write('moov', copy(moov, 'mvhd'), mp4_write('trak', copy(trak, 'tkhd'), mp4_write('mdia', copy(mdia, 'mdhd', 'hdlr'),
         mp4_write('minf', copy(minf, 'vmhd', 'dinf'), mp4_write('stbl', copy(stbl, 'stsd'),
-            table('stts', 1, 1, frame.duration), table('stsc', 1, 1, 1, 1), table('stsz', frame.size, 1), table('stco', 1, start.length - frame.size)))))));
+            table('stts', 1, 3, frame.duration), table('stsc', 1, 1, 1, 1), table('stsz', frame.size, 3),
+            table('stco', 3, ...FRAME_TIMES.map(() => start.length - frame.size))))))));
 }
 
 function mp4_write(id, ...parts) {
