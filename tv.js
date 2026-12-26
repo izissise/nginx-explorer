@@ -407,7 +407,7 @@ or all that the browser keeps: about 40 MB on a Hisense TV. */
 var LOAD_CHECK_MS = 500;
 var LOAD_WINDOW_SECONDS = 10; // the speed is the one of the last seconds
 var LOAD_FULL_SECONDS = 5; // nothing more for that long: the browser keeps no more
-var LOAD_ROOM_KEY = 'ngxp room'; // localStorage: how many bytes that was
+var LOAD_ROOM_KEY = 'ngxp room'; // localStorage: how many bytes that was, at most
 var LOAD_MARGIN = .9; // the network is not steady
 var FASTEST_NETWORK = 125e6; // bytes per second
 
@@ -426,7 +426,7 @@ function loading_plan({ ahead, left, room, speed, rate }) {
 function film_loader(video, size, play) {
     const seconds = () => performance.now() / 1000;
     const opened = seconds();
-    let samples = [], is_filling = false, grew, note = '';
+    let samples = [{ now: opened, has: 0, until: 0 }], is_filling = false, grew = opened, note = '';
     const ahead = () => {
         const { buffered, currentTime } = video;
         for (let i = 0; i < buffered.length; i++) {
@@ -448,7 +448,7 @@ function film_loader(video, size, play) {
     const check = (now = seconds()) => {
         const { currentTime, duration, playbackRate: rate, seeking } = video, left = duration - currentTime;
         const has = ahead(), until = currentTime + has, bytes = size / duration; // of a second of film
-        if (!duration || seeking) { samples = []; }
+        if (!duration || seeking) { samples = [{ now, has: 0, until: currentTime }]; } // all may be there at the next check
         else if (until * bytes > (now - opened) * FASTEST_NETWORK) { return; } // a Hisense TV first says that all of it is there
         else if (!samples.length || until > samples[samples.length - 1].until) { samples.push({ now: grew = now, has, until }); }
         while (samples.length > 2 && now - samples[1].now > LOAD_WINDOW_SECONDS) { samples.shift(); }
@@ -458,8 +458,9 @@ function film_loader(video, size, play) {
         const mbits = (speed) => Math.round(speed * bytes * 8 / 1e6);
         if (is_filling) {
             const is_stuck = now - grew > LOAD_FULL_SECONDS, is_full = is_stuck && has > 2;
-            if (is_full) { keep(LOAD_ROOM_KEY, has * bytes); }
-            const room = Number(localStorage.getItem(LOAD_ROOM_KEY)) / bytes || Infinity;
+            const kept = Number(localStorage.getItem(LOAD_ROOM_KEY)), most = is_full ? Math.max(kept, has * bytes) : kept;
+            if (most > kept) { keep(LOAD_ROOM_KEY, most); }
+            const room = (is_full ? has : most / bytes) || Infinity;
             const { is_enough, wait, lasts } = loading_plan({ ahead: has, left, room, speed: speed * LOAD_MARGIN, rate });
             const is_sure = is_measured || grown - 1 > 2 * lasted * rate || left - has < 1; // -1: a TV counts in whole seconds
             const how_long = lasts < Infinity ? 'for {0}: the film needs {1} Mbit/s, the network gives {2}'.format(short_time(lasts), mbits(rate), mbits(speed)) : 'without a stop';

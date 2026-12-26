@@ -132,7 +132,15 @@ function remote_tests() {
         };
         QUnit.test('film_loader: a normal film starts at once', function(assert) {
             const { run } = on_network({ speed: 5, room: 40 });
-            for (let i = 0; i < 90; i++) { assert.deepEqual(run(1), [i ? 'plays' : 'waits', ''], 'and there is nothing to say'); }
+            for (let i = 0; i < 90; i++) { assert.deepEqual(run(1), ['plays', ''], 'and there is nothing to say'); }
+        });
+        QUnit.test('film_loader: all that the browser keeps is there at once', function(assert) {
+            const { run, video } = on_network({ speed: 500, room: 80 });
+            for (let i = 0; i < 90; i++) { assert.deepEqual(run(1), ['plays', '']); }
+            video.seeking = true;
+            run(1);
+            Object.assign(video, { seeking: false, currentTime: 600, loaded: 600 });
+            for (let i = 0; i < 90; i++) { assert.deepEqual(run(1), ['plays', ''], 'also after a jump'); }
         });
         QUnit.test('film_loader: waits for no stop until the end', function(assert) {
             const { run, video } = on_network({ speed: .8, duration: 100 });
@@ -157,6 +165,8 @@ function remote_tests() {
                 [state, note] = run(20);
                 assert.deepEqual([state, video.currentTime > 15], ['waits', true]);
                 assert.ok(/^plays in 0:[0-3][0-9], for 0:[23][0-9]: /.test(note), 'knows what the browser keeps: ' + note);
+                on_network({ speed: .1, room: 3 }).run(60);
+                assert.equal(Number(localStorage.getItem(LOAD_ROOM_KEY)), 12e6, 'the most it kept');
             } finally { localStorage.removeItem(LOAD_ROOM_KEY); }
         });
         QUnit.test('film_loader: follows the network, and OK', function(assert) {
