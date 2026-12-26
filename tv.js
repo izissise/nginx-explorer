@@ -521,7 +521,7 @@ var HISENSE_APPS = { path: 'websdk/Appinfo.json', mode: 6 };
 function setup_install() {
     const is_app = navigator.userAgent.includes('VIDAA');
     if (is_app || !('HiUtils_createRequest' in window)) { return; }
-    dom('#menu')[0].prepend(el('input', { type: 'button', value: '📥', title: 'install on this TV', onclick: ({ target }) => {
+    dom('#menu')[0].prepend(el('input', { type: 'button', value: '🪤', title: 'install on this TV', onclick: ({ target }) => {
         target.value = install_on_tv(document.location.origin) ? 'Installed: unplug the TV for 10 seconds, then look at the end of its apps' : 'This TV refuses';
     } }));
 }
