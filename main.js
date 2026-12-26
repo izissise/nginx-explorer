@@ -381,7 +381,7 @@ function setup_menu() {
         el('input', { type: 'button', value: "💾", title: 'bulk download/upload' }, [], { 'class': 'hide', 'onclick': 'menu_toggle(event, "wget_code");' }),
         el('input', { type: 'button', value: "🔐", title: 'login' }, [], { 'class': 'hide', 'onclick': 'menu_toggle(event, "auth_form");' }),
         el('input', { type: 'button', value: "📤", title: 'upload' }, [], { 'class': 'hide', 'onclick': 'menu_toggle(event, "upload_form");' }),
-        el('input', { type: 'button', value: "🛋️", title: 'media mode' }, [], { 'class': 'hide', 'onclick': 'media_actions(); event.target.disabled = "disabled"' }),
+        el('input', { type: 'button', value: "🛋️", title: 'media mode' }, [], { 'class': 'hide', 'onclick': 'toggle_tv();' }),
         el('input', { type: 'button', value: "🧪", title: 'unit test page' }, [], { 'class': 'hide' }),
         el('input', { type: 'button', value: "📺", title: 'TV mode' }, [], { 'onclick': 'toggle_tv();' }),
         el('span', { id: 'username', innerText: user }),
