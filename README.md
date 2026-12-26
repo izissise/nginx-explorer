@@ -30,6 +30,7 @@ Most self-hosted file managers require a Python, Node, or PHP backend. nginx-exp
 - **Chunked uploads** — reliably transfer large files without timeouts
 - **Film player** — subtitles from `.srt` files next to the film (`film.srt`, `film.fr.srt`…) and from inside `.mkv`, `.webm`, `.mp4`, `.m4v` and `.mov` films: text (SRT, ASS/SSA, WebVTT, `mov_text`) and, in `.mkv`, pictures (Blu-ray PGS, DVD VobSub)
 - **Film previews** — in media directories, a small frame of each film replaces its icon. The browser makes it once and keeps it, for the films on screen only, one at a time, from the index of the film and a single key frame read with range requests (`.mkv`, `.webm`, `.mp4`, `.m4v`, `.mov`)
+- **TV pages** — big tiles and a player for the arrows, OK and Back of a remote. Used by itself on a TV, the 📺 button shows them elsewhere. When the TV browser moves a cursor instead of sending the arrows (Hisense/VIDAA), each move selects the next tile; that browser always draws its cursor and cannot make previews
 - **Smart media mode** — auto-detects photo galleries and TV episode directories and sorts accordingly
 - **Brute-force protection** — login rate-limited to 1 request/minute per IP via `limit_req`
 - **Hardened container** — runs with `--cap-drop=ALL`, read-only mounts, and a tmpfs temp dir
@@ -68,6 +69,7 @@ docker run --rm -it \
   -v "$NGXP/icons:/var/www/ngxp/icons:ro" \
   -v "$NGXP/main.js:/var/www/ngxp/main.js:ro" \
   -v "$NGXP/video.js:/var/www/ngxp/video.js:ro" \
+  -v "$NGXP/tv.js:/var/www/ngxp/tv.js:ro" \
   -v "$NGXP/main.css:/var/www/ngxp/main.css:ro" \
   -v "$NGXP/basic.htpasswd:/opt/ngxp/basic.htpasswd:ro" \
   -v "$NGXP/accessuri.map:/opt/ngxp/accessuri.map:ro" \
@@ -180,7 +182,7 @@ Run a single test by name:
 ./test/bats/bin/bats test/auth.bats --filter "login success"
 ```
 
-On the dev server the page reloads by itself when `main.js`, `video.js` or `main.css` changes.
+On the dev server the page reloads by itself when `main.js`, `video.js`, `tv.js` or `main.css` changes.
 
 Frontend unit tests (QUnit) are available at `http://localhost:8080/___ngxp/qunit.html` when the dev server is running.
 

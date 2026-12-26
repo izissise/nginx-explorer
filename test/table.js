@@ -22,6 +22,11 @@ function table_tests() {
             assert.equal(tbody.childNodes[1].childNodes[1].innerText, "4");
         });
 
+        QUnit.test('format_name: any name can be opened', function(assert) {
+            const href = (link) => format_name(link, link).childNodes[0].href;
+            assert.ok(href('Mission: 100% #1, what?/').endsWith('Mission%3A%20100%25%20%231%2C%20what%3F/'));
+        });
+
         QUnit.test('insert_accesses', function(assert) {
             var a = insert_accesses(["/"], "/");
             assert.equal(a, true);

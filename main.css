@@ -219,3 +219,196 @@ input {
 input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, button[disabled] {
   background: repeating-linear-gradient(45deg, #999, #ccc 3px, #666 4px, #55557f 5px);
 }
+
+/* TV pages, see tv.js. In rem, a part of the width: TVs say they are 960 to 1920 pixels wide */
+.tv {
+    background: #181818;
+    color: #eee;
+    font: 1.7vw sans-serif;
+}
+.tv body {
+    padding: 1.2rem 1.5rem;
+}
+.tv a, .tv a:visited {
+    color: inherit;
+}
+.tv:not(.mouse) {
+    cursor: none;
+}
+.tv.hisense:not(.mouse) { /* always has a cursor, and this is the smallest */
+    cursor: text;
+}
+.tv:not(.mouse) * {
+    cursor: inherit !important;
+}
+.tv.cursor {
+    width: 300%;
+    height: 300%;
+    overflow: auto;
+}
+.tv.cursor body {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+}
+.tv, .tv * {
+    scrollbar-width: none; /* the page does not see a cursor that is over a scrollbar */
+}
+.tv ::-webkit-scrollbar, .tv::-webkit-scrollbar {
+    display: none;
+}
+.tv :focus {
+    outline: .25rem solid #f6ba52;
+}
+.tv nav {
+    display: flex;
+    gap: .6rem;
+    margin: 0 5rem 1rem .5rem;
+    font-size: 1.3rem;
+}
+.tv nav * + *:before {
+    content: '› ';
+}
+.tv #menu {
+    flex-direction: row;
+    top: 1rem;
+    right: 2rem;
+}
+.tv input {
+    font-size: 1rem;
+}
+.tv #menu input:not([title=login]):not([title=logout]):not([title='TV mode']), .tv #username, .tv #status,
+.tv thead, .tv td:not(:first-child), .tv input[title='full screen'] {
+    display: none;
+}
+.tv #auth_form input { /* one below the other, for the arrows */
+    display: block;
+}
+.tv table {
+    display: block;
+    width: 100%;
+    margin: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+}
+.tv tbody {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+}
+.tv tbody.posters {
+    grid-template-columns: repeat(4, 1fr);
+}
+.tv tbody tr:not(.hide) {
+    display: block;
+    height: 4.4rem;
+    background: none;
+    content-visibility: visible; /* 'auto' makes each move of the focus 3 times slower */
+}
+.tv .posters tr:not(.hide) {
+    height: 12.2rem;
+}
+.tv td:first-child {
+    display: block;
+    box-sizing: border-box;
+    height: 100%;
+    padding: .5rem;
+    border: 0;
+}
+.tv td a {
+    display: flex;
+    align-items: center;
+    height: 100%;
+    border-radius: .4rem;
+    background: #2c2c2c;
+    overflow: hidden;
+}
+.tv td a:focus {
+    background: #555;
+}
+.tv td span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    font-size: .9rem;
+    line-height: 1.2;
+}
+.tv .fileicon {
+    flex: none;
+    width: 2.2rem;
+    height: 2.2rem;
+    margin: 0 .7rem;
+}
+.tv .posters a {
+    flex-direction: column;
+    align-items: stretch;
+}
+.tv .posters span {
+    -webkit-line-clamp: 3;
+    margin: .3rem .5rem;
+    font-size: .85rem;
+}
+.tv .posters .fileicon {
+    box-sizing: border-box;
+    width: 100%;
+    height: 7.6rem;
+    margin: 0;
+    padding: 2rem;
+    object-fit: contain;
+    background: #000;
+}
+.tv .posters .fileicon[src^='data:image/jpeg'] {
+    padding: 0;
+    object-fit: cover;
+}
+.tv .screen {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: #000;
+    outline: none;
+}
+.tv .screen video, .tv .screen img, .tv .screen canvas {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+.tv .tv_bar { /* at the top: the subtitles are at the bottom */
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    display: grid;
+    grid-template-columns: auto 1fr auto auto;
+    gap: .5rem 1rem;
+    align-items: center;
+    padding: 1.2rem 2rem;
+    background: rgba(0, 0, 0, .75); /* a TV does not draw gradients over a film */
+    transition: opacity .3s;
+}
+.tv .tv_bar span:first-child {
+    grid-column: 1 / 3; /* the title */
+    font-size: 1.2rem;
+    overflow-wrap: anywhere;
+}
+.tv .tv_bar input {
+    position: static;
+    justify-self: end;
+    font-size: 1rem;
+}
+.tv .tv_bar progress {
+    width: 100%;
+}
+.tv .tv_bar span:last-child {
+    grid-column: 3 / 5; /* the keys */
+}
+.tv .player.idle:not(.awake) .tv_bar {
+    opacity: 0;
+}
+.tv .player.awake input {
+    opacity: 1;
+}

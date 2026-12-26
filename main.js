@@ -20,6 +20,7 @@ if (this.document && g_this_script !== 'inside_test') {
     onWindowLoad(setup_files);
     onWindowLoad(setup_page);
     onWindowLoad(setup_upload);
+    onWindowLoad(() => setup_tv());
     if (g_this_script.attributes['env'].value == 'test') {
         onWindowLoad(setup_test);
     }
@@ -84,7 +85,7 @@ function format_name(name, link) {
     var fileext = file_ext(link);
     var isdir = link.endsWith('/');
     var html = el('a', {
-        href: link,
+        href: link.split('/').map(encodeURIComponent).join('/'), // 'Film #1: what?/'
         rel: 'noopener', // tabnabbing
         ...(isdir ? {} : { download: name })
     }, [
@@ -314,6 +315,17 @@ function media_actions() {
     }
 }
 
+function film_player(link) {
+    return el('span', {}, [
+        el('video', { width: '320', height: '240', controls: 'controls', preload: 'none', controlsList: 'nofullscreen' }, [
+            // no type: browsers that say no to mkv or avi may still play them
+            el('source', { src: encodeURIComponent(link) }, [], { 'onerror': 'event.target.closest(".player").previousSibling.disabled = "disabled"' })
+        ]),
+        el('input', { type: 'button', value: "💬", title: 'subtitles' }),
+        el('input', { type: 'button', value: "⛶", title: 'full screen' }, [], { 'onclick': 'toggle_fullscreen(event.target.parentNode)' }),
+    ], { 'class': 'hide player', 'data-film': link });
+}
+
 function format_media_el(link) {
     var fext = file_ext(link);
     var media_html = (button, media_el, onclick) => {
@@ -329,14 +341,7 @@ function format_media_el(link) {
             'event.target.nextSibling.src = event.target.nextSibling.dataset.src',
         ),
         [[...FILM_EXTENSIONS, 'ogg']]: () => media_html(
-            "📽️", el('span', {}, [
-                el('video', { width: '320', height: '240', controls: 'controls', preload: 'none', controlsList: 'nofullscreen' }, [
-                    // no type: browsers that say no to mkv or avi may still play them
-                    el('source', { src: link }, [], { 'onerror': 'event.target.closest(".player").previousSibling.disabled = "disabled"' })
-                ]),
-                el('input', { type: 'button', value: "💬", title: 'subtitles' }),
-                el('input', { type: 'button', value: "⛶", title: 'full screen' }, [], { 'onclick': 'toggle_fullscreen(event.target.parentNode)' }),
-            ], { 'class': 'hide player', 'data-film': link }), 'open_film(event.target.nextSibling)'
+            "📽️", film_player(link), 'open_film(event.target.nextSibling)'
         ),
         'mp3,wav,ogg,aac,flac': () => media_html(
             "📻", el('audio', { width: '320', controls: 'controls', preload: 'none' }, [
@@ -374,6 +379,7 @@ function setup_menu() {
         el('input', { type: 'button', value: "📤", title: 'upload' }, [], { 'class': 'hide', 'onclick': 'menu_toggle(event, "upload_form");' }),
         el('input', { type: 'button', value: "🛋️", title: 'media mode' }, [], { 'class': 'hide', 'onclick': 'media_actions(); event.target.disabled = "disabled"' }),
         el('input', { type: 'button', value: "🧪", title: 'unit test page' }, [], { 'class': 'hide' }),
+        el('input', { type: 'button', value: "📺", title: 'TV mode' }, [], { 'onclick': 'toggle_tv();' }),
         el('span', { id: 'username', innerText: user }),
         el('span', { id: 'status', innerText: status }),
 

@@ -97,9 +97,10 @@ setup() {
 }
 @test "listing loads scripts that are served" {
     run curl -f -s http://127.0.0.1:8087/
-    assert_output --partial "src='/___ngxp/main.js'></script><script src='/___ngxp/video.js'></script>"
+    assert_output --partial "src='/___ngxp/main.js'></script><script src='/___ngxp/video.js'></script><script src='/___ngxp/tv.js'></script>"
     curl -f -s -o /dev/null http://127.0.0.1:8087/___ngxp/main.js
     curl -f -s -o /dev/null http://127.0.0.1:8087/___ngxp/video.js
+    curl -f -s -o /dev/null http://127.0.0.1:8087/___ngxp/tv.js
 }
 @test "download file (simple)" {
     head -c 1048576 < /dev/urandom > "${TEST_DIR}"/test_runtime/download_anon/download_anon1

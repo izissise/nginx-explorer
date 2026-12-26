@@ -35,6 +35,7 @@ function hide_buttons_when_idle(player) {
         timer = setTimeout(() => player.classList.add('idle'), PLAYER_BUTTONS_VISIBLE_MS);
     };
     for (const event of ['mousemove', 'click', 'keydown', 'touchstart']) { player.addEventListener(event, wake); }
+    wake();
 }
 
 // The button goes through the subtitles read here (.srt files, then inside the film), then the
@@ -623,6 +624,7 @@ function setup_previews(rows, uitype) {
         }
         is_working = false;
     };
+    document.addEventListener('fullscreenchange', work); // goes on after a film
     const films = new Map();
     const observer = new IntersectionObserver((entries) => {
         for (const { target, isIntersecting } of entries) { on_screen[isIntersecting ? 'add' : 'delete'](films.get(target)); }

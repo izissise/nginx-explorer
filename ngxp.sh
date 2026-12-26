@@ -83,6 +83,7 @@ servethis() {
         -v "${CWD}/icons:/var/www/ngxp/icons:ro" \
         -v "${CWD}/main.js:/var/www/ngxp/main.js:ro" \
         -v "${CWD}/video.js:/var/www/ngxp/video.js:ro" \
+        -v "${CWD}/tv.js:/var/www/ngxp/tv.js:ro" \
         -v "${CWD}/main.css:/var/www/ngxp/main.css:ro" \
         -v "${CWD}/nginx-explorer.conf:/etc/nginx/conf.d/default.conf:ro" \
         -v "${CWD}/basic.htpasswd:/opt/ngxp/basic.htpasswd:ro" \
