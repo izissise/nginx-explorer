@@ -180,6 +180,8 @@ Run a single test by name:
 ./test/bats/bin/bats test/auth.bats --filter "login success"
 ```
 
+On the dev server the page reloads by itself when `main.js`, `video.js` or `main.css` changes.
+
 Frontend unit tests (QUnit) are available at `http://localhost:8080/___ngxp/qunit.html` when the dev server is running.
 
 ## Embedding in an existing Nginx setup

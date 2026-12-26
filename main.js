@@ -429,15 +429,31 @@ function menu_toggle(_ev, id) {
 
 /* Test */
 
+var LIVE_RELOAD_MS = 1000;
+
 function setup_test() {
     var s = g_this_script.attributes['src'].value;
     var qunit = s.substring(0, s.lastIndexOf('/') + 1) + 'qunit.html';
+    live_reload([...dom('script[src], link[rel=stylesheet]')].map((e) => e.src || e.href));
 
     fetch(qunit).then((response) => {
         if (response.ok) {
             menu_has_test(qunit);
         }
     });
+}
+
+function reload_page() {
+    document.location.reload();
+}
+
+// dev server: the page reloads when one of its files changes, `versions` are the ones it has
+function live_reload(files, versions) {
+    var version_of = (file) => fetch(file, { method: 'HEAD', cache: 'no-store' }).then((r) => r.ok ? r.headers.get('ETag') : Promise.reject(r.status));
+    return Promise.all(files.map(version_of)).then((tags) => {
+        if (versions && versions != tags.join()) { reload_page(); }
+        return tags.join();
+    }, () => versions).then((now) => { setTimeout(live_reload, LIVE_RELOAD_MS, files, now); }); // no answer: the server restarts
 }
 
 /* AUTH */

@@ -41,6 +41,27 @@ function table_tests() {
             assert.equal('/a\n/b/c\n', a.innerText);
         });
     });
+
+    QUnit.module('live_reload', function() {
+        // the dev server gives these versions of a file, then stops; `next` is what the page would do a second later
+        const check = async (answers) => {
+            const { fetch, setTimeout, reload_page } = globalThis;
+            let reloads = 0, next;
+            globalThis.reload_page = () => { reloads++; };
+            globalThis.setTimeout = (callback, ms, ...args) => { next = () => callback(...args); };
+            globalThis.fetch = async () => { const tag = answers.shift(); if (!tag) { throw new Error('restarting'); } return { ok: true, headers: { get: () => tag } }; };
+            try {
+                for (next = () => live_reload(['main.js']); answers.length;) { await next(); }
+            } finally { Object.assign(globalThis, { fetch, setTimeout, reload_page }); }
+            return reloads;
+        };
+        QUnit.test('only when a file changes', async function(assert) {
+            assert.equal(await check(['a', 'a', 'a']), 0);
+            assert.equal(await check(['a', 'a', 'b', 'b']), 1);
+            assert.equal(await check(['a', undefined, 'a']), 0, 'the server restarted');
+            assert.equal(await check(['a', undefined, 'b']), 1, 'and with another file');
+        });
+    });
 }
 
 if (typeof window !== 'undefined') {
