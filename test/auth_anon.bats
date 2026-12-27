@@ -19,6 +19,8 @@ setup_file() {
         "${TEST_DIR}"/test_runtime/{basic_anon.htpasswd,accessuri_anon.map} lan_anon "" /
     "${ROOT_DIR}"/ngxp.sh user_add \
         "${TEST_DIR}"/test_runtime/{basic_anon.htpasswd,accessuri_anon.map} hack "toor" /noaccess
+    "${ROOT_DIR}"/ngxp.sh user_add \
+        "${TEST_DIR}"/test_runtime/{basic_anon.htpasswd,accessuri_anon.map} wan_anon "" /
 
     cat > "${TEST_DIR}/test_runtime/nginx_anon.conf" <<EOF
     worker_processes 1;
@@ -111,14 +113,16 @@ setup() {
     cmp "${TEST_DIR}"/test_runtime/download_anon/download_anon1 "${TEST_DIR}"/test_runtime/test_anon_download1
     rm -f "${TEST_DIR}"/test_runtime/download_anon/download_anon1 "${TEST_DIR}"/test_runtime/test_anon_download1
 }
-@test "responds 401 on a VLC link of lan_anon: only being on the local network gives its access" {
-    local until=$(($(date +%s) + 60)) key md5
-    key=$(sed -n 's/^lan_anon lan_anon|\(.\{24\}\).*/\1/p' "${TEST_DIR}"/test_runtime/accessuri_anon.map)
-    md5=$(printf '%s' "$until $key" | openssl md5 -binary | base64 | tr '+/' '-_' | tr -d '=')
+@test "responds 401 on a VLC link of an anonymous user, or of one that has less access than the local network" {
+    local until=$(($(date +%s) + 60)) user key md5
     touch "${TEST_DIR}"/test_runtime/download_anon/vlc
-    for user in lan_anon LAN_ANON; do # nginx finds both in accessuri.map
-        run curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8087/___ngxp/vlc/$user/$until/$md5/~/vlc"
-        assert_output 401
+    assert_equal "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8087/vlc)" 200
+    for user in lan_anon LAN_ANON wan_anon hack; do # nginx finds LAN_ANON in accessuri.map too
+        key=$(sed -n "s/^${user,,} ${user,,}|\(.\{24\}\).*/\1/p" "${TEST_DIR}"/test_runtime/accessuri_anon.map)
+        assert_equal "${#key}" 24
+        md5=$(printf '%s' "$until $key" | openssl md5 -binary | base64 | tr '+/' '-_' | tr -d '=')
+        assert_equal "$user $(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8087/___ngxp/vlc/$user/$until/$md5/~/vlc")" "$user 401"
     done
+    assert_equal "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8087/___ngxp/vlc/key)" 401
     rm -f "${TEST_DIR}"/test_runtime/download_anon/vlc
 }
