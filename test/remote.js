@@ -24,12 +24,55 @@ function remote_tests() {
             check('/S%C3%A9ries/100%25%20%231/2024/', ['a', '🗃️', '/'], ['a', 'Séries', '/S%C3%A9ries/'], ['a', '100% #1', '/S%C3%A9ries/100%25%20%231/'], ['span', '2024', '']);
         });
 
+        QUnit.test('has_scripts', function(assert) {
+            assert.deepEqual(['a.html', 'a.HTM', 'a.svg', 'a.xml', 'a.txt', 'html', 'a.html/'].map(has_scripts), [true, true, true, true, false, false, false]);
+        });
+
         QUnit.test('vlc_link', function(assert) {
             const film = new URL('http://192.168.1.2:8080/S%C3%A9ries/A%20%231%3B.mkv');
             assert.equal(vlc_link(film, { userAgent: 'Mozilla/5.0 (Android 11; Mobile; rv:162.0)' }),
                 'intent://192.168.1.2:8080/S%C3%A9ries/A%20%231%3B.mkv#Intent;scheme=http;package=org.videolan.vlc;type=video/*;end');
             assert.equal(decodeURIComponent(vlc_link(film, { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' }).split(',').slice(1).join()), '#EXTM3U\n#EXTINF:-1,A #1;.mkv\n' + film.href + '\n');
             assert.ok(decodeURIComponent(vlc_link(film, { userAgent: '' }, ['A & é.srt', 'Subs/A/2_English.srt'])).endsWith('/A%20%231%3B.mkv?srt=A%20%26%20%C3%A9.srt&srt=Subs/A/2_English.srt\n'), 'for the add-on of VLC');
+            const long = decodeURIComponent(vlc_link(film, { userAgent: '' }, Array(100).fill('Subs/' + 'x'.repeat(200) + '.srt'))).split('\n')[2];
+            assert.ok(long.startsWith(film.href + '?srt=Subs/x') && long.endsWith('x.srt') && long.length > 6700 && long.length <= 7000, 'nginx refuses a longer one');
+        });
+
+        QUnit.test('is_silent', function(assert) {
+            const check = (seconds, sound) => is_silent({ played: { length: seconds ? 1 : 0, start: () => 10, end: () => 10 + seconds }, ...sound });
+            assert.deepEqual([{ mozHasAudio: false }, { webkitAudioDecodedByteCount: 0 }].map((sound) => [0, .5, 2].map((seconds) => check(seconds, sound))), Array(2).fill([false, false, true]), 'known after a second');
+            assert.deepEqual([{ mozHasAudio: true }, { webkitAudioDecodedByteCount: 9 }, {}].map((sound) => check(2, sound)), [false, false, false], 'has sound, or the browser does not say');
+        });
+
+        QUnit.test('sound_note_of', async function(assert) {
+            const real = { has_vlc }, played = { length: 1, start: () => 0, end: () => 2 };
+            const note_of = async (sounds, mozHasAudio = false) => {
+                FORMATS.test = { sounds };
+                const note = sound_note_of({ mozHasAudio, played }, 'a.test'), first = note();
+                await new Promise((resolve) => setTimeout(resolve));
+                return [first, note()];
+            };
+            has_vlc = () => true;
+            try {
+                const UNKNOWN = '🔇 this browser cannot play the sound of this film, try 🎞️';
+                assert.deepEqual(await note_of(async () => ['A_EAC3', 'ec-3', 'A_OTHER']), [UNKNOWN, '🔇 this browser cannot play the sound of this film (E-AC-3, A_OTHER), try 🎞️']);
+                assert.deepEqual(await note_of(async () => []), [UNKNOWN, '🔇 this film has no sound']);
+                assert.deepEqual(await note_of(async () => undefined), [UNKNOWN, UNKNOWN]);
+                assert.deepEqual(await note_of(async () => { throw new Error('cut'); }), [UNKNOWN, UNKNOWN]);
+                assert.deepEqual(await note_of(() => assert.ok(false, 'reads the tracks of a film that has its sound'), true), ['', '']);
+                has_vlc = () => false;
+                assert.equal((await note_of(async () => ['A_DTS']))[1], '🔇 this browser cannot play the sound of this film (DTS)');
+            } finally {
+                delete FORMATS.test;
+                Object.assign(globalThis, real);
+            }
+        });
+
+        QUnit.test('signed_path', function(assert) {
+            assert.deepEqual(['', 'abc', '1234567890'.repeat(8), 'é'].map(md5), ['1B2M2Y8AsgTpgAmY7PhCfg', 'kAFQmDzST7DWlj99KOF_cg', 'V-30oivjyVWsSdouIQe2eg', 'Zt3Nl8_eq7L2-4qZm0vHbw'], 'as openssl');
+            const check = (pathname, folder, end) => assert.equal(signed_path(pathname, 'bob', 'key', 1800000000), `/___ngxp/vlc/bob/1800000000/${md5('1800000000' + folder + ' key')}${end}`);
+            check('/S%C3%A9ries/A%20%231/b%3F.mkv', '/Séries/A #1', '/S%C3%A9ries/A%20%231/~/b%3F.mkv');
+            check('/b.mkv', '', '/~/b.mkv');
         });
 
         QUnit.test('box_towards', function(assert) {
@@ -285,6 +328,14 @@ function remote_tests() {
                 assert.equal(at(), 'b.mkv', 'the end of the row');
                 assert.notOk(press('ArrowLeft', { altKey: true }), 'a shortcut of the browser');
                 assert.notOk(press('a'), 'not a key of the remote');
+                add_vlc_buttons(true);
+                press('1'); press('1', { repeat: true });
+                assert.deepEqual([vlc.splice(0), screen()], [has_vlc() ? ['b.mkv'] : [], undefined], '1: VLC, and not the player of the page');
+                focus_on(tiles().find((tile) => tile.dataset.link == 'dir/'));
+                press('1');
+                assert.deepEqual(vlc, [], 'not a film');
+                for (const button of dom('#ftbody b')) { button.remove(); }
+                focus_on(tiles()[1]);
 
                 press('Enter');
                 assert.ok(screen(), 'the film is open');
@@ -297,9 +348,11 @@ function remote_tests() {
                 assert.deepEqual(subtitle_steps, [1]);
                 const speeds = TV_SPEEDS.map(() => { press('ArrowDown'); return screen().querySelector('video').playbackRate; });
                 assert.deepEqual(speeds, [1.25, 1.5, 2, 1]);
-                const holds = [0, 400, TV_HOLD_MS + 100, TV_HOLD_MS + 150].map((timeStamp, i) => { remote_keys.Enter({ repeat: i > 0, timeStamp }); return vlc.length; });
-                assert.deepEqual([...holds, ...vlc], has_vlc() ? [0, 0, 1, 1, 'b.mkv'] : [0, 0, 0, 0], 'OK held: VLC, where there is one');
-                assert.ok(has_vlc() == is_paused);
+                press('Enter');
+                assert.notOk(is_paused);
+                press('1'); press('1', { repeat: true });
+                assert.deepEqual(vlc, has_vlc() ? ['b.mkv'] : [], '1: VLC, where there is one');
+                assert.equal(is_paused, has_vlc());
                 globalThis.Hisense = {};
                 assert.deepEqual([1, 2].map(() => { press('ArrowDown'); return screen().querySelector('video').playbackRate; }), [2, 1], 'only the speeds this TV has');
                 delete globalThis.Hisense;
@@ -330,7 +383,7 @@ function remote_tests() {
 
                 const vlc_button = () => screen().querySelector('[title="play in VLC"]');
                 press('Enter');
-                assert.notOk(vlc_button(), 'a remote holds OK');
+                assert.notOk(vlc_button(), 'a remote has 1');
                 press('Escape');
                 document.documentElement.classList.add('mouse');
                 press('Enter');
@@ -434,6 +487,7 @@ function remote_tests() {
             };
             const [user, password] = fields;
             assert.deepEqual(press(user, 'Enter'), [true, 1], 'OK opens the keyboard');
+            assert.deepEqual(press(password, '1'), [false, 0], 'a digit is for the text');
             user.value = 'me';
             assert.deepEqual(press(user, 'Enter'), [true, 1], 'no password yet');
             password.value = 'secret';

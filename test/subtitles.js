@@ -93,6 +93,14 @@ function subtitles_tests() {
             assert.equal(await first('French', 'Spanish 2'), 'Spanish 2,French,English', 'the last chosen');
             assert.equal(await first('French', 'fre SDH'), 'French,English,Portuguese', 'it was in another film');
         });
+        QUnit.test('subtitle_files, in Extras/', async function(assert) {
+            const files = ['a.mp4', 'b.mp4', 'Extras/'], subs = (path) => ({ [path]: ['a/', 'b/'], [path + 'a/']: ['10_French.srt', '2_English.srt'], [path + 'b/']: ['2_English.srt'] });
+            const deep = { 'Extras/': ['Making of/', 'Private/', 'The.Show %.S01/', 'a.txt'], 'Extras/Making%20of/': ['film.mp4'], 'Extras/The.Show%20%25.S01/': ['RARBG.txt', 'Subs/'], ...subs('Extras/The.Show%20%25.S01/Subs/') };
+            assert.deepEqual(await found_in('a.mp4', files, deep, 'French'), ['French=Extras/The.Show %.S01/Subs/a/10_French.srt', 'English=Extras/The.Show %.S01/Subs/a/2_English.srt'], 'in its folder; Private/ cannot be read');
+            assert.deepEqual(await found_in('b.mp4', files, { 'Extras/': ['Subs/', 'x/'], ...subs('Extras/Subs/') }), ['English=Extras/Subs/b/2_English.srt']);
+            assert.deepEqual(await found_in('b.mp4', files, { 'Extras/': ['x.mp4'] }), []);
+            assert.deepEqual(await found_in('b.mp4', files, {}), []);
+        });
         QUnit.test('subtitle_files, the other places', async function(assert) {
             const subs = { 'subs/': ['English.srt', 'a.fr.srt', 'a.nfo'] };
             assert.deepEqual(await found_in('a.mkv', ['a.mkv', 'a.srt', 'subs/', 'a.txt'], subs), ['srt=a.srt', 'fr.srt=subs/a.fr.srt', 'English=subs/English.srt'], 'one film');
@@ -283,6 +291,17 @@ function subtitles_tests() {
     };
     const reader_of = (bytes) => async (at, size) => bytes.subarray(at, at + size);
     const mp4_lines = async (track) => (await Promise.all(track.lines.map((line) => line.read()))).map((line) => [line.start, line.end, line.text].join(' ')).join('|');
+
+    QUnit.test('the sound tracks of a film', async function(assert) {
+        const in_mkv = async (description) => { const bytes = film(description); return mkv_sounds(async (at, size) => bytes.subarray(at, at + size)); };
+        const VIDEO = { type: 1, codec: 'V_VP9' };
+        assert.deepEqual(await in_mkv({ tracks: [VIDEO, { type: 2, codec: 'A_EAC3' }, {}, { type: 2, codec: 'A_AAC' }] }), ['A_EAC3', 'A_AAC']);
+        assert.deepEqual(await in_mkv({ tracks: [VIDEO, {}] }), [], 'none');
+        assert.notOk(await in_mkv({ tracks: [VIDEO], has_index: false }), 'not known');
+        assert.deepEqual(await mp4_sounds(reader_of(mp4_film([{ type: 'vide', format: 'avc1' }, { type: 'soun', format: 'ec-3' }, {}]))), ['ec-3']);
+        assert.deepEqual(await mp4_sounds(reader_of(mp4_film([{ type: 'vide', format: 'avc1' }]))), [], 'none');
+        assert.notOk(await mp4_sounds(reader_of(new Uint8Array())), 'not known');
+    });
 
     QUnit.module('mp4_subtitles', function() {
         const samples = [[1000, tx3g('')], [1500, tx3g('Été')], [500, tx3g('')], [2000, tx3g('Hiver, {\\an8}deux\nlignes')]];

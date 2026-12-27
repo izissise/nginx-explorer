@@ -3,9 +3,12 @@
 var SUBTITLES_READ_AHEAD_SECONDS = 60;
 var PLACE_KEY = 'ngxp place '; // localStorage, one for each film that was not seen to its end
 var PLACE_EVERY_SECONDS = 5;
+var VLC_LINK_SECONDS = 24 * 3600;
 var SUBTITLES_KEY = 'ngxp subtitles'; // localStorage, the name of the last ones chosen
-var SUBTITLES_FOLDER = /^sub(s|titles)?\/$/i;
-var MKV = { subtitles: mkv_subtitles, frame: mkv_frame, parts: mkv_parts }, MP4 = { subtitles: mp4_subtitles, frame: mp4_frame, parts: mp4_parts };
+var SUBTITLES_FOLDER = /^sub(s|titles)?\/$/i, EXTRAS_FOLDER = /^extras?\/$/i;
+var ADDRESS_MAX = 7000; // nginx refuses more than 8 KB
+var MKV = { subtitles: mkv_subtitles, sounds: mkv_sounds, frame: mkv_frame, parts: mkv_parts };
+var MP4 = { subtitles: mp4_subtitles, sounds: mp4_sounds, frame: mp4_frame, parts: mp4_parts };
 var FORMATS = { mkv: MKV, webm: MKV, mp4: MP4, m4v: MP4, mov: MP4 }; // the films that can be read here
 
 // on_choice gets the name of the subtitles, next(1) and next(-1) of what it returns choose others
@@ -40,17 +43,48 @@ function keep_place(video, key) {
 
 async function play_in_vlc(link) {
     const subtitles = navigator.userAgent.includes('Android') ? [] : await subtitle_files(link); // VLC on Android takes only files of the device
-    const href = vlc_link(new URL(encode_path(link), document.location.href), navigator, subtitles.map(({ file }) => file));
+    const film = new URL(encode_path(link), document.location.href), key = await fetch('/___ngxp/vlc/key'); // refused without a login
+    if (key.ok) { film.pathname = signed_path(film.pathname, g_this_script.attributes.user.value, await key.text()); }
+    const href = vlc_link(film, navigator, subtitles.map(({ file }) => file));
     el('a', { href, ...(href.startsWith('data:') ? { download: link + '.m3u' } : {}) }).click();
 }
 
-// shortcut: VLC is not logged in and only plays what needs no login; links signed by nginx would do for the rest
+// VLC does not have the cookie of the login: with this address nginx lets it read the files of this folder, see nginx-explorer.conf
+// shortcut: for a day, then the film stops loading and has to be opened again from the page
+function signed_path(pathname, user, key, until = Math.floor(Date.now() / 1000) + VLC_LINK_SECONDS) {
+    const [, folder, file] = pathname.match(/^(.*)(\/[^/]+)$/);
+    return `/___ngxp/vlc/${encodeURIComponent(user)}/${until}/${md5(until + decodeURIComponent(folder) + ' ' + key)}${folder}/~${file}`;
+}
+
+// In base64url, for the secure_link of nginx. Browsers do not have it: https://datatracker.ietf.org/doc/html/rfc1321
+function md5(text) {
+    const SHIFTS = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
+    const bytes = new TextEncoder().encode(text), padded = new Uint8Array(((bytes.length + 8 >> 6) + 1) * 64), view = new DataView(padded.buffer);
+    padded.set([...bytes, 0x80]);
+    view.setUint32(padded.length - 8, bytes.length * 8, true);
+    const sums = new Uint32Array([0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476]);
+    for (let block = 0; block < padded.length; block += 64) {
+        let [a, b, c, d] = sums;
+        for (let i = 0; i < 64; i++) {
+            const round = i >> 4, shift = SHIFTS[round * 4 + i % 4];
+            const mixed = [b & c | ~b & d, d & b | ~d & c, b ^ c ^ d, c ^ (b | ~d)][round];
+            const word = view.getUint32(block + [i, 5 * i + 1, 3 * i + 5, 7 * i][round] % 16 * 4, true);
+            const sum = a + mixed + word + Math.floor(Math.abs(Math.sin(i + 1)) * 2 ** 32) | 0;
+            [a, b, c, d] = [d, b + (sum << shift | sum >>> 32 - shift) | 0, b, c];
+        }
+        [a, b, c, d].forEach((value, i) => { sums[i] += value; });
+    }
+    const result = new DataView(new ArrayBuffer(16));
+    sums.forEach((sum, i) => result.setUint32(i * 4, sum, true));
+    return btoa(String.fromCharCode(...new Uint8Array(result.buffer))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+}
+
 function vlc_link({ href, host, pathname, protocol }, { userAgent }, subtitles = []) {
     if (userAgent.includes('Android')) { return `intent://${host}${pathname}#Intent;scheme=${protocol.slice(0, -1)};package=org.videolan.vlc;type=video/*;end`; }
-    // a playlist, a computer opens it with VLC. The subtitles are for an add-on of VLC, nginx ignores them and refuses an address over 8 KB
+    // a playlist, a computer opens it with VLC. The subtitles are for an add-on of VLC, nginx ignores them
     const name = decodeURIComponent(pathname.split('/').pop()).replace(/\s+/g, ' ');
-    const query = subtitles.slice(0, 40).map((file, i) => (i ? '&' : '?') + 'srt=' + encode_path(file)).join('');
-    return 'data:audio/x-mpegurl,' + encodeURIComponent(`#EXTM3U\n#EXTINF:-1,${name}\n${href}${query}\n`);
+    const address = subtitles.map((file, i) => (i ? '&' : '?') + 'srt=' + encode_path(file)).reduce((all, one) => (all + one).length > ADDRESS_MAX ? all : all + one, href);
+    return 'data:audio/x-mpegurl,' + encodeURIComponent(`#EXTM3U\n#EXTINF:-1,${name}\n${address}\n`);
 }
 
 // next(1) goes through the subtitles read here (.srt files, then inside the film), then the
@@ -160,29 +194,49 @@ function range_reader(link) {
 // [{ file, label }]
 async function subtitle_files(film) {
     const files = [...dom('#ftbody tr')].map((tr) => tr.cells[0].dataset.sort);
-    return [...srt_files_of(film, files), ...(await srt_files_in_folder(film, files).catch(log_failure('subtitles')) || [])];
+    return [...srt_files_of(film, files), ...(await srt_files_in_folders(film, files).catch(log_failure('subtitles')) || [])];
+}
+
+async function srt_files_in_folders(film, files) {
+    const is_only_film = files.filter((file) => FILM_EXTENSIONS.includes(file_ext(file))).length == 1;
+    const found = await in_each(await subtitle_folders(files), (folder) => srt_files_in_folder(film, folder, is_only_film));
+    for (const wanted of [browser_language(), localStorage.getItem(SUBTITLES_KEY)]) { // the first one is shown: the last chosen, or else the language of the browser
+        const at = found.findIndex(({ label }) => label == wanted);
+        if (at > 0) { found.unshift(...found.splice(at, 1)); }
+    }
+    return found;
+}
+
+// Subs/, or else Extras/Subs/, or else Extras/release/Subs/
+async function subtitle_folders(files) {
+    const subs_of = (folder, names) => names.filter((name) => SUBTITLES_FOLDER.test(name)).map((name) => folder + name);
+    const next_to_film = subs_of('', files), extras = files.find((file) => EXTRAS_FOLDER.test(file));
+    if (next_to_film.length || !extras) { return next_to_film; }
+    const names = await list_files(extras), in_extras = subs_of(extras, names);
+    if (in_extras.length) { return in_extras; }
+    const folders = names.filter((name) => name.endsWith('/') && name != '../').map((name) => extras + name);
+    return in_each(folders, async (folder) => subs_of(folder, await list_files(folder)));
+}
+
+// what is found in all the folders, without the ones that cannot be read
+async function in_each(folders, find) {
+    return (await Promise.all(folders.map((folder) => find(folder).catch(log_failure(folder))))).flatMap((found) => found || []);
 }
 
 // Subs/film/2_English.srt, Subs/film.en.srt, or Subs/2_English.srt when there is only one film
-async function srt_files_in_folder(film, files) {
-    let folder = files.find((file) => SUBTITLES_FOLDER.test(file));
-    if (!folder) { return []; }
+async function srt_files_in_folder(film, folder, is_only_film) {
     let names = await list_files(folder);
     const own_folder = film.slice(0, film.lastIndexOf('.')) + '/', has_own_folder = names.includes(own_folder);
     if (has_own_folder) { names = await list_files(folder += own_folder); }
 
     const found = srt_files_of(film, names), count = {};
-    if (has_own_folder || files.filter((file) => FILM_EXTENSIONS.includes(file_ext(file))).length == 1) {
+    if (has_own_folder || is_only_film) {
         const others = names.filter((name) => file_ext(name) == 'srt' && !found.some(({ file }) => file == name));
         for (const file of others.sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))) {
             const language = file.slice(0, -'.srt'.length).replace(/^\d+[_. -]+/, '');
             count[language] = (count[language] || 0) + 1;
             found.push({ file, label: count[language] > 1 ? language + ' ' + count[language] : language });
         }
-    }
-    for (const wanted of [browser_language(), localStorage.getItem(SUBTITLES_KEY)]) { // the first one is shown: the last chosen, or else the language of the browser
-        const at = found.findIndex(({ label }) => label == wanted);
-        if (at > 0) { found.unshift(...found.splice(at, 1)); }
     }
     return found.map(({ file, label }) => ({ file: folder + file, label }));
 }
@@ -259,6 +313,7 @@ function webm_text(cue) {
 // <format>_subtitles(read) gives the subtitle tracks of a film, in its order:
 //     { label, is_readable, lines: [{ start, end, read() }] }
 // read(at, size) gives a promise of that part of the film, read() one of { start, end, text or picture() }.
+// <format>_sounds(read) gives the format of each sound track, nothing when the film cannot be read
 
 // these take undefined, for an optional part that is not there
 function number_of(bytes) {
@@ -291,6 +346,7 @@ var MKV_ID = {
     cluster: 0x1F43B675, timestamp: 0xE7, simple_block: 0xA3, block_group: 0xA0, block: 0xA1, block_duration: 0x9B,
 };
 var MKV_VIDEO_TRACK = 1;
+var MKV_SOUND_TRACK = 2;
 var MKV_SUBTITLE_TRACK = 17;
 var MKV_DEFAULT_SCALE = 1e6; // nanoseconds
 var MKV_HEADER_MAX_BYTES = 12;
@@ -332,6 +388,13 @@ async function mkv_subtitles(read) {
         lines.forEach((line, i) => { line.end = line.end || (is_pictures && lines[i + 1] && lines[i + 1].start || line.start + MKV_DEFAULT_LINE_SECONDS); });
     }
     return tracks.map(({ label, lines }) => ({ label, lines, is_readable: lines.length > 0 }));
+}
+
+async function mkv_sounds(read) {
+    const index = await mkv_read_index(read);
+    return index && mkv_children(index.tracks, 'track')
+        .filter((entry) => mkv_uint(entry, 'track_type') == MKV_SOUND_TRACK)
+        .map((entry) => utf8(mkv_child(entry, 'codec')));
 }
 
 async function mkv_read_index(read) {
@@ -465,6 +528,13 @@ async function mp4_subtitles(read) {
             });
             return { label: track_label(mp4_language(mdhd), utf8(mp4_child(trak, 'udta', 'name')), id), lines, is_readable: lines.length > 0 };
         });
+}
+
+async function mp4_sounds(read) {
+    const moov = await mp4_read_moov(read);
+    return moov && mp4_children(moov, 'trak')
+        .filter((trak) => mp4_type(trak) == 'soun')
+        .map((trak) => utf8(mp4_child(trak, 'mdia', 'minf', 'stbl', 'stsd').subarray(12, 16)));
 }
 
 function mp4_type(trak) {
@@ -673,8 +743,7 @@ var PHOTO_START_BYTES = 66000; // the part with the small copy has 64 KB at most
 var MKV_CLUSTER_START_BYTES = 65536; // enough to find its first key frame
 
 // Asks the server as little as possible: once per file, only the ones on screen, one at a time, none while a film or a photo is open
-function setup_previews(rows, uitype) {
-    if (uitype == 'default') { return; }
+function setup_previews(rows) {
     const has_pixels = !is_hisense() || typeof VideoDecoder != 'undefined'; // else see setup_tile_film()
     const on_screen = new Set();
     let is_working = false;

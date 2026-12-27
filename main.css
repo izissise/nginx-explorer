@@ -299,8 +299,22 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     overflow: hidden;
 }
 .tv td a:focus {
+    position: relative;
     background: #222;
     color: #fff;
+}
+.tv td b { /* opens VLC */
+    display: none;
+    position: absolute;
+    top: .3rem;
+    right: .3rem;
+    padding: .2rem .5rem;
+    border-radius: .3rem;
+    background: rgba(0, 0, 0, .75);
+    font-size: .9rem;
+}
+.tv td a:focus b {
+    display: block;
 }
 .tv td span {
     display: -webkit-box;

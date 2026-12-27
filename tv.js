@@ -4,7 +4,6 @@ var TV_KEY = 'ngxp tv'; // localStorage: 'yes' or 'no', once chosen with the �
 var TV_LAST_TILE_KEY = 'ngxp tv last tile '; // sessionStorage, one for each directory
 var TV_SPEEDS = [1, 1.25, 1.5, 2];
 var TV_BAR_VISIBLE_MS = 3000;
-var TV_HOLD_MS = 1000;
 var TV_SEEK_AFTER_MS = 400;
 
 function is_tv({ userAgent, maxTouchPoints }, has_mouse) {
@@ -29,7 +28,8 @@ function toggle_tv() {
 function setup_tv() {
     // having no mouse is only a hint: the 🛋️ button stays, to leave these pages on a computer
     dom('#menu input[title="TV mode"]')[0].classList.toggle('hide', is_tv(navigator, true));
-    if (!is_tv_page()) { add_vlc_buttons(); return; }
+    add_vlc_buttons(is_tv_page());
+    if (!is_tv_page()) { return; }
 
     const { pathname } = document.location;
     document.documentElement.classList.add('tv');
@@ -41,7 +41,7 @@ function setup_tv() {
     document.body.prepend(el('nav', {}, path_links(pathname)));
     dom('#ftbody').forEach((list) => list.classList.toggle('posters', dom('.preview').length > 0));
     hide_subtitle_files([...dom('#ftbody tr')]);
-    for (const tile of tiles()) { tile.removeAttribute('download'); } // OK on a text file shows it
+    for (const tile of tiles().filter((tile) => !has_scripts(tile.dataset.link))) { tile.removeAttribute('download'); } // OK on a text file shows it
 
     document.addEventListener('keydown', on_remote_key);
     document.addEventListener('click', on_tile_click);
@@ -58,6 +58,11 @@ function path_links(pathname) {
         innerText: decodeURIComponent(name) || '🗃️',
         href: ['', ...names.slice(0, i), ''].join('/'),
     }));
+}
+
+// Opened from this site, these files could do all that the logged user can
+function has_scripts(link) {
+    return /\.(s?html?|xhtml|xml|svgz?)$/i.test(link);
 }
 
 // 'film.fr.srt' and 'Subs/' are of no use in the listing: the player finds them by itself
@@ -83,8 +88,7 @@ var BUTTONS = {
     back: ['Escape', 'GoBack', 'BrowserBack', 'Backspace'],
     previous_image: ['ArrowLeft'],
     next_image: ['ArrowRight'],
-    ok: ['Enter'],
-    play_or_pause: ['MediaPlayPause', ' '],
+    play_or_pause: ['Enter', 'MediaPlayPause', ' '],
     play: ['MediaPlay'],
     pause: ['MediaPause'],
     stop: ['MediaStop'],
@@ -93,13 +97,14 @@ var BUTTONS = {
     rewind_fast: ['MediaRewind'],
     forward_fast: ['MediaFastForward'],
     restart: ['ColorF0Red', '0'],
+    vlc: ['1'],
     next_subtitles: ['ArrowUp', 'Subtitle'],
     previous_subtitles: ['ColorF1Green'],
     speed: ['ArrowDown'],
     previous_film: ['ColorF2Yellow', 'MediaTrackPrevious', 'ChannelDown', 'PageDown'],
     next_film: ['ColorF3Blue', 'MediaTrackNext', 'ChannelUp', 'PageUp'],
 };
-var LISTING_KEYS = keys_for({ move: move_focus, back: leave_directory });
+var LISTING_KEYS = keys_for({ move: move_focus, back: leave_directory, vlc: tile_to_vlc });
 var remote_keys = LISTING_KEYS; // what each key does now, open_screen() changes it
 
 // { action: function } gives { key: function }
@@ -115,7 +120,7 @@ function on_remote_key(event) {
     const { target } = event, key = KEY_OF_CODE[event.keyCode] || event.key;
     if (event.altKey || event.ctrlKey || event.metaKey) { return; } // a shortcut of the browser
     const is_text = ['text', 'password'].includes(target.type);
-    if (is_text && ['ArrowLeft', 'ArrowRight', 'Backspace'].includes(key)) { return; } // for the text
+    if (is_text && (key.length == 1 || ['ArrowLeft', 'ArrowRight', 'Backspace'].includes(key))) { return; } // for the text
     if (is_text && key == 'Enter' && [...target.form.elements].some(({ value }) => !value)) {
         event.preventDefault(); // the form is not filled yet, do not send it
         open_keyboard(target);
@@ -270,7 +275,8 @@ function open_film_on_tv(tile) {
     const { link } = tile.dataset;
     const player = film_player(link), video = player.querySelector('video');
     const bar = film_bar(link);
-    const draw = () => draw_film_bar(bar, video, seeker.time(), loader);
+    const sound_note = sound_note_of(video, link);
+    const draw = () => draw_film_bar(bar, video, seeker.time(), loader, sound_note);
     const seeker = seeker_of(video, draw);
 
     const play = () => video.play().catch(log_failure(link));
@@ -302,7 +308,6 @@ function open_film_on_tv(tile) {
         other.click();
     });
     const close = open_screen(player, keys_for({
-        ok: press_or_hold(play_or_pause, to_vlc),
         play_or_pause: once(play_or_pause),
         play,
         pause,
@@ -312,6 +317,7 @@ function open_film_on_tv(tile) {
         rewind_fast: seeker.move(-60),
         forward_fast: seeker.move(60),
         restart: once(restart),
+        vlc: once(to_vlc),
         next_subtitles: once(() => film.next(1)),
         previous_subtitles: once(() => film.next(-1)),
         speed: once(next_speed),
@@ -353,12 +359,22 @@ function vlc_button(onclick = null) {
     return el('input', { type: 'button', value: '🎞️', title: 'play in VLC', onclick });
 }
 
-// in the normal list
-function add_vlc_buttons() {
+// On a TV page, only the selected tile shows it, and it is in the tile: the arrows do not stop on it
+function add_vlc_buttons(is_tv_page) {
     if (!has_vlc()) { return; }
     for (const tile of tiles().filter(is_playable)) {
-        tile.after(vlc_button(() => play_in_vlc(tile.dataset.link)));
+        const onclick = (event) => {
+            event.preventDefault();
+            event.stopPropagation(); // else the tile opens too
+            play_in_vlc(tile.dataset.link);
+        };
+        if (is_tv_page) { tile.append(el('b', { innerText: '1 🎞️', title: 'play in VLC', onclick })); } else { tile.after(vlc_button(onclick)); }
     }
+}
+
+function tile_to_vlc({ repeat }) {
+    const button = document.activeElement.querySelector('b');
+    if (button && !repeat) { button.click(); }
 }
 
 // shortcut: a Hisense TV plays files at 2x whatever is asked above 1x; it has all speeds with MediaSource, for films rewritten as fragmented mp4
@@ -376,13 +392,13 @@ function film_bar(link) {
         ...(is_pointed() && has_vlc() ? { vlc: vlc_button() } : {}),
         time: el('span'),
         progress: el('progress'),
-        keys: el('span', { innerText: '◀ ▶ 10 s   ▲ 💬   ▼ ⏩   OK ⏯' + (has_vlc() ? '   hold OK: VLC' : '') + (has_colors ? '' : '   0 ⏹') },
+        keys: el('span', { innerText: '◀ ▶ 10 s   ▲ 💬   ▼ ⏩   OK ⏯' + (has_colors ? '' : '   0 ⏹') + (has_vlc() ? '   1 🎞️' : '') },
             Object.keys(has_colors ? colors : {}).map((color) => el('b', { innerText: colors[color], style: 'border-color: ' + color }))),
         note: el('i'),
     };
 }
 
-function draw_film_bar({ time, progress, speed, note }, video, at, loader) {
+function draw_film_bar({ time, progress, speed, note }, video, at, loader, sound_note) {
     const duration = Number.isFinite(video.duration) ? video.duration : 0; // not known at first
     const is_waiting = loader.is_filling() || !video.paused && video.readyState < 3; // HAVE_FUTURE_DATA
     const state = is_waiting ? '⏳' : video.paused ? '⏸' : '▶';
@@ -390,9 +406,38 @@ function draw_film_bar({ time, progress, speed, note }, video, at, loader) {
     progress.max = duration || 1;
     progress.value = at;
     speed.value = '⏩ {0}x'.format(video.playbackRate);
-    note.innerText = loader.note();
+    note.innerText = loader.note() || sound_note();
     const is_music = !video.videoWidth;
     video.parentNode.classList.toggle('awake', video.paused || is_music || video.error); // the bar stays
+}
+
+// Browsers play a film without its sound when they cannot read it (AC-3, E-AC-3, DTS), and do not say so.
+// Only Firefox has mozHasAudio; the others count what they decoded, so after a second of film
+function is_silent({ mozHasAudio, webkitAudioDecodedByteCount, played }) {
+    const last = played.length - 1;
+    return last >= 0 && played.end(last) - played.start(last) > 1 && (mozHasAudio === false || webkitAudioDecodedByteCount === 0);
+}
+
+var SOUND_NAMES = { A_AC3: 'AC-3', 'ac-3': 'AC-3', A_EAC3: 'E-AC-3', 'ec-3': 'E-AC-3', A_DTS: 'DTS', dtsc: 'DTS', A_TRUEHD: 'TrueHD' };
+
+// Gives what to say of a film that is silent. Its tracks are only read then, to know if it has a sound
+function sound_note_of(video, link) {
+    const cannot_play = (names) => '🔇 this browser cannot play the sound of this film' + names + (has_vlc() ? ', try 🎞️' : '');
+    const format = FORMATS[file_ext(link)];
+    let note;
+    return () => {
+        if (!is_silent(video)) { return ''; }
+        if (!note) {
+            note = cannot_play('');
+            if (format) {
+                format.sounds(range_reader(link)).then((sounds) => {
+                    const names = new Set((sounds || []).map((sound) => SOUND_NAMES[sound] || sound));
+                    if (sounds) { note = names.size ? cannot_play(' (' + [...names].join(', ') + ')') : '🔇 this film has no sound'; }
+                }).catch(log_failure(link));
+            }
+        }
+        return note;
+    };
 }
 
 function hide_bar_when_idle(screen) {
@@ -404,20 +449,6 @@ function hide_bar_when_idle(screen) {
     };
     for (const event of ['mousemove', 'click', 'keydown', 'touchstart']) { screen.addEventListener(event, wake); }
     wake();
-}
-
-// For a key: press() at once, then hold() if it is still down after a while
-function press_or_hold(press, hold) {
-    let pressed_at; // undefined: hold() is done, or the key was already down when the film opened
-    return ({ repeat, timeStamp }) => {
-        if (!repeat) {
-            pressed_at = timeStamp;
-            press();
-        } else if (timeStamp - pressed_at > TV_HOLD_MS) {
-            pressed_at = undefined;
-            hold();
-        }
-    };
 }
 
 // Each time the film moves, the server has to send another part of it. So presses only move the time
