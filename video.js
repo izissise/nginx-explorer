@@ -3,6 +3,7 @@
 var SUBTITLES_READ_AHEAD_SECONDS = 60;
 var PLACE_KEY = 'ngxp place '; // localStorage, one for each film that was not seen to its end
 var PLACE_EVERY_SECONDS = 5;
+var VLC_LINK_SECONDS = 24 * 3600;
 var SUBTITLES_KEY = 'ngxp subtitles'; // localStorage, the name of the last ones chosen
 var SUBTITLES_FOLDER = /^sub(s|titles)?\/$/i;
 var MKV = { subtitles: mkv_subtitles, frame: mkv_frame, parts: mkv_parts }, MP4 = { subtitles: mp4_subtitles, frame: mp4_frame, parts: mp4_parts };
@@ -40,11 +41,42 @@ function keep_place(video, key) {
 
 async function play_in_vlc(link) {
     const subtitles = navigator.userAgent.includes('Android') ? [] : await subtitle_files(link); // VLC on Android takes only files of the device
-    const href = vlc_link(new URL(encode_path(link), document.location.href), navigator, subtitles.map(({ file }) => file));
+    const film = new URL(encode_path(link), document.location.href), { user, 'vlc-key': key } = g_this_script.attributes;
+    if (key && key.value) { film.pathname = signed_path(film.pathname, user.value, key.value); }
+    const href = vlc_link(film, navigator, subtitles.map(({ file }) => file));
     el('a', { href, ...(href.startsWith('data:') ? { download: link + '.m3u' } : {}) }).click();
 }
 
-// shortcut: VLC is not logged in and only plays what needs no login; links signed by nginx would do for the rest
+// VLC does not have the cookie of the login: with this address nginx lets it read the files of this folder, see nginx-explorer.conf
+// shortcut: for a day, then the film stops loading and has to be opened again from the page
+function signed_path(pathname, user, key, until = Math.floor(Date.now() / 1000) + VLC_LINK_SECONDS) {
+    const [, folder, file] = pathname.match(/^(.*)(\/[^/]+)$/);
+    return `/___ngxp/vlc/${encodeURIComponent(user)}/${until}/${md5(until + decodeURIComponent(folder) + ' ' + key)}${folder}/~${file}`;
+}
+
+// In base64url, for the secure_link of nginx. Browsers do not have it: https://datatracker.ietf.org/doc/html/rfc1321
+function md5(text) {
+    const SHIFTS = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
+    const bytes = new TextEncoder().encode(text), padded = new Uint8Array(((bytes.length + 8 >> 6) + 1) * 64), view = new DataView(padded.buffer);
+    padded.set([...bytes, 0x80]);
+    view.setUint32(padded.length - 8, bytes.length * 8, true);
+    const sums = new Uint32Array([0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476]);
+    for (let block = 0; block < padded.length; block += 64) {
+        let [a, b, c, d] = sums;
+        for (let i = 0; i < 64; i++) {
+            const round = i >> 4, shift = SHIFTS[round * 4 + i % 4];
+            const mixed = [b & c | ~b & d, d & b | ~d & c, b ^ c ^ d, c ^ (b | ~d)][round];
+            const word = view.getUint32(block + [i, 5 * i + 1, 3 * i + 5, 7 * i][round] % 16 * 4, true);
+            const sum = a + mixed + word + Math.floor(Math.abs(Math.sin(i + 1)) * 2 ** 32) | 0;
+            [a, b, c, d] = [d, b + (sum << shift | sum >>> 32 - shift) | 0, b, c];
+        }
+        [a, b, c, d].forEach((value, i) => { sums[i] += value; });
+    }
+    const result = new DataView(new ArrayBuffer(16));
+    sums.forEach((sum, i) => result.setUint32(i * 4, sum, true));
+    return btoa(String.fromCharCode(...new Uint8Array(result.buffer))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+}
+
 function vlc_link({ href, host, pathname, protocol }, { userAgent }, subtitles = []) {
     if (userAgent.includes('Android')) { return `intent://${host}${pathname}#Intent;scheme=${protocol.slice(0, -1)};package=org.videolan.vlc;type=video/*;end`; }
     // a playlist, a computer opens it with VLC. The subtitles are for an add-on of VLC, nginx ignores them and refuses an address over 8 KB
@@ -673,8 +705,7 @@ var PHOTO_START_BYTES = 66000; // the part with the small copy has 64 KB at most
 var MKV_CLUSTER_START_BYTES = 65536; // enough to find its first key frame
 
 // Asks the server as little as possible: once per file, only the ones on screen, one at a time, none while a film or a photo is open
-function setup_previews(rows, uitype) {
-    if (uitype == 'default') { return; }
+function setup_previews(rows) {
     const has_pixels = !is_hisense() || typeof VideoDecoder != 'undefined'; // else see setup_tile_film()
     const on_screen = new Set();
     let is_working = false;

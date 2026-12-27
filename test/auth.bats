@@ -43,6 +43,7 @@ setup_file() {
         "${TEST_DIR}"/test_runtime/{basic.htpasswd,accessuri.map} mpath mpathtestpass /mpath/1 /mpath/3 /mpath/four
     "${ROOT_DIR}"/ngxp.sh user_add \
         "${TEST_DIR}"/test_runtime/{basic.htpasswd,accessuri.map} abc abctestpass /abc /a
+    echo 'short short|0123456789abcdef|/;' >> "${TEST_DIR}"/test_runtime/accessuri.map # written by hand
 
     cat > "${TEST_DIR}/test_runtime/nginx.conf" <<EOF
     worker_processes 1;
@@ -318,4 +319,57 @@ setup() {
 
     run curl -s -o /dev/null -w "%{http_code}\n" --cookie "${cookie}" -X GET 'http://127.0.0.1:8085/|/secret1\/secret1'
     assert_line '401'
+}
+# VLC links, what the page does in signed_path(): vlc_link folder_encoded folder /file_encoded [until]
+vlc_link() {
+    local until=${4:-$(($(date +%s) + 60))} key=${KEY-$(sed -n 's/^nested nested|\(.\{24\}\).*/\1/p' "${TEST_DIR}"/test_runtime/accessuri.map)}
+    local md5; md5=$(printf '%s' "${until}${2} ${key}" | openssl md5 -binary | base64 | tr '+/' '-_' | tr -d '=')
+    printf 'http://127.0.0.1:8085/___ngxp/vlc/%s/%s/%s%s/~%s' "${VLC_USER:-nested}" "$until" "$md5" "$1" "$3"
+}
+status_of() { curl -s -o /dev/null -w '%{http_code}' --path-as-is "$@"; }
+
+@test "VLC link: reads the files of its folder, without a cookie" {
+    local folder='/nested/Séries #1? 100%25+;' encoded='/nested/S%C3%A9ries%20%231%3F%20100%2525%2B%3B' got="${TEST_DIR}"/test_runtime/test_vlc
+    mkdir -p "${TEST_DIR}/test_runtime/download${folder}/Subs"
+    printf 'the film' > "${TEST_DIR}/test_runtime/download${folder}/a #1?.mkv"
+    printf 'subtitles' > "${TEST_DIR}/test_runtime/download${folder}/Subs/é.srt"
+    assert_equal "$(curl -s "$(vlc_link "$encoded" "$folder" /a%20%231%3F.mkv)?srt=Subs/%C3%A9.srt")" 'the film'
+    assert_equal "$(curl -s -r 4-7 "$(vlc_link "$encoded" "$folder" /a%20%231%3F.mkv)")" 'film'
+    assert_equal "$(curl -s "$(vlc_link "$encoded" "$folder" /Subs/%C3%A9.srt)")" 'subtitles'
+    rm -rf "${TEST_DIR}/test_runtime/download${folder}"
+}
+@test "VLC link: refused when it is not exactly the signed one" {
+    mkdir -p "${TEST_DIR}"/test_runtime/download/nested/vlc{1,2}
+    touch "${TEST_DIR}"/test_runtime/download/vlc0 "${TEST_DIR}"/test_runtime/download/nested/vlc{1,2}/a
+    local good; good=$(vlc_link /nested/vlc1 /nested/vlc1 /a)
+    assert_equal "$(status_of "$good")" 200
+    assert_equal "$(status_of "${good/vlc1/vlc2}")" 401
+    assert_equal "$(status_of "${good/~\/a/~/../../vlc2/a}")" 404 # out of its folder
+    assert_equal "$(status_of "${good/~\/a/~/..%2f..%2fvlc2%2fa}")" 404
+    assert_equal "$(status_of "$(vlc_link /nested/vlc1 /nested/vlc1 /a 1700000000)")" 401 # too old
+    assert_equal "$(status_of "${good/\/vlc\/nested\/1/\/vlc\/nested\/2}")" 401 # made to last
+    assert_equal "$(status_of "${good%a}")" 404 # no listing
+    assert_equal "$(status_of "$(KEY='' VLC_USER=short vlc_link /nested/vlc1 /nested/vlc1 /a)")" 401 # its secret is too short to have a key
+    assert_equal "$(status_of "$(KEY='' VLC_USER=nobody vlc_link /nested/vlc1 /nested/vlc1 /a)")" 401 # has no key
+    assert_equal "$(status_of "$(KEY='' VLC_USER=lan_anon vlc_link /nested/vlc1 /nested/vlc1 /a)")" 401
+    assert_equal "$(status_of "$(VLC_USER=root vlc_link '' '' /vlc0)")" 401 # with the key of another
+    assert_equal "$(status_of "$(vlc_link '' '' /vlc0)")" 401 # signed, but this user cannot read it
+    assert_equal "$(status_of "$(vlc_link /___ngxp /___ngxp /upload/x)")" 401
+    rm -rf "${TEST_DIR}"/test_runtime/download/{vlc0,nested/vlc1,nested/vlc2}
+}
+@test "VLC link: its key is only for the page of the logged user" {
+    local cookie key
+    cookie=$(sed -n 's/^nested \(.*\);$/\1/p' "${TEST_DIR}"/test_runtime/accessuri.map)
+    key=$(cut -d'|' -f2 <<< "$cookie" | cut -c1-24)
+    mkdir -p "${TEST_DIR}"/test_runtime/download/nested/vlc3
+    run curl -s --cookie "ngxp=$cookie" http://127.0.0.1:8085/nested/vlc3/
+    assert_output --partial "vlc-key='$key'"
+    refute_output --partial "$(cut -d'|' -f2 <<< "$cookie" | cut -c25-)" # the rest of the secret
+    run curl -s --cookie "ngxp=nested|$key|/nested" http://127.0.0.1:8085/nested/vlc3/ # not enough to log in
+    assert_output --partial "vlc-key=''"
+    assert_output --partial "status='401'"
+    run curl -s "$(vlc_link /nested/vlc3 /nested/vlc3 /missing)" # nor for who has a link
+    assert_output --partial "status='404'"
+    assert_output --partial "vlc-key=''"
+    rm -rf "${TEST_DIR}"/test_runtime/download/nested/vlc3
 }

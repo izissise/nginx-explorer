@@ -32,6 +32,13 @@ function remote_tests() {
             assert.ok(decodeURIComponent(vlc_link(film, { userAgent: '' }, ['A & é.srt', 'Subs/A/2_English.srt'])).endsWith('/A%20%231%3B.mkv?srt=A%20%26%20%C3%A9.srt&srt=Subs/A/2_English.srt\n'), 'for the add-on of VLC');
         });
 
+        QUnit.test('signed_path', function(assert) {
+            assert.deepEqual(['', 'abc', '1234567890'.repeat(8), 'é'].map(md5), ['1B2M2Y8AsgTpgAmY7PhCfg', 'kAFQmDzST7DWlj99KOF_cg', 'V-30oivjyVWsSdouIQe2eg', 'Zt3Nl8_eq7L2-4qZm0vHbw'], 'as openssl');
+            const check = (pathname, folder, end) => assert.equal(signed_path(pathname, 'bob', 'key', 1800000000), `/___ngxp/vlc/bob/1800000000/${md5('1800000000' + folder + ' key')}${end}`);
+            check('/S%C3%A9ries/A%20%231/b%3F.mkv', '/Séries/A #1', '/S%C3%A9ries/A%20%231/~/b%3F.mkv');
+            check('/b.mkv', '', '/~/b.mkv');
+        });
+
         QUnit.test('box_towards', function(assert) {
             const box = (left, top, width = 90, height = 40) => ({ left, top, right: left + width, bottom: top + height });
             const boxes = [

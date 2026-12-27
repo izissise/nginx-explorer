@@ -14,7 +14,7 @@ function previews_tests() {
     const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
     // a directory, and an IntersectionObserver that is told what is on screen
-    const directory = (files, use, { uitype = 'media_season', frame = async (link) => 'frame of ' + link } = {}) => {
+    const directory = (files, use, { frame = async (link) => 'frame of ' + link } = {}) => {
         const page = { asked: [], open_films: [], observed: new Set() };
         const icons = files.map(() => ({ src: 'icon', classes: [], classList: { add(name) { icons.find((icon) => icon.classList == this).classes.push(name); } } }));
         const rows = files.map(([link, size = '1', date = '1'], i) =>
@@ -31,7 +31,7 @@ function previews_tests() {
             photo_preview: async (link, size) => { page.asked.push(link); return 'photo of ' + size; },
             dom: () => page.open_films,
         }, async () => {
-            page.open = () => setup_previews(rows, uitype);
+            page.open = () => setup_previews(rows);
             page.open();
             try { await use(page); } finally { forget_previews(); }
         });
@@ -39,10 +39,6 @@ function previews_tests() {
     const sources = (page) => page.icons.map((icon) => icon.src).join();
 
     QUnit.module('setup_previews', { beforeEach: () => forget_previews() }, function() {
-        QUnit.test('nothing in a default directory', (assert) => directory([['a.mkv']], async ({ icons, observed }) => {
-            assert.equal(observed.size, 0);
-            assert.equal(icons[0].classes.length, 0);
-        }, { uitype: 'default' }));
         QUnit.test('only the films, only on screen, once', (assert) => directory([['a.mkv'], ['b.txt'], ['c.MP4'], ['d.avi'], ['e/']], async (page) => {
             assert.equal(page.icons.map((icon) => icon.classes.join()).join('|'), 'preview||preview|preview|');
             assert.equal(page.asked.length, 0, 'nothing before it is on screen');
