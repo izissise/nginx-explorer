@@ -40,8 +40,8 @@ function remote_tests() {
 
         QUnit.test('is_silent', function(assert) {
             const check = (seconds, sound) => is_silent({ played: { length: seconds ? 1 : 0, start: () => 10, end: () => 10 + seconds }, ...sound });
-            assert.deepEqual([{ mozHasAudio: false }, { webkitAudioDecodedByteCount: 0 }].map((sound) => [0, .5, 2].map((seconds) => check(seconds, sound))), Array(2).fill([false, false, true]), 'known after a second');
-            assert.deepEqual([{ mozHasAudio: true }, { webkitAudioDecodedByteCount: 9 }, {}].map((sound) => check(2, sound)), [false, false, false], 'has sound, or the browser does not say');
+            assert.deepEqual([{ mozHasAudio: false }, { webkitAudioDecodedByteCount: 0, webkitVideoDecodedByteCount: 9 }].map((sound) => [0, .5, 2].map((seconds) => check(seconds, sound))), Array(2).fill([false, false, true]), 'known after a second');
+            assert.deepEqual([{ mozHasAudio: true }, { webkitAudioDecodedByteCount: 9, webkitVideoDecodedByteCount: 9 }, { webkitAudioDecodedByteCount: 0, webkitVideoDecodedByteCount: 0 }, {}].map((sound) => check(2, sound)), Array(4).fill(false), 'has sound, or the browser does not say (Safari always counts 0)');
         });
 
         QUnit.test('sound_note_of', async function(assert) {

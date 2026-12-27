@@ -412,10 +412,12 @@ function draw_film_bar({ time, progress, speed, note }, video, at, loader, sound
 }
 
 // Browsers play a film without its sound when they cannot read it (AC-3, E-AC-3, DTS), and do not say so.
-// Only Firefox has mozHasAudio; the others count what they decoded, so after a second of film
-function is_silent({ mozHasAudio, webkitAudioDecodedByteCount, played }) {
+// Only Firefox has mozHasAudio; Chrome counts what it decoded, so after a second of film.
+// Where the pictures are not counted either (Safari, players of TVs), nothing is known
+function is_silent({ mozHasAudio, webkitAudioDecodedByteCount, webkitVideoDecodedByteCount, played }) {
     const last = played.length - 1;
-    return last >= 0 && played.end(last) - played.start(last) > 1 && (mozHasAudio === false || webkitAudioDecodedByteCount === 0);
+    return last >= 0 && played.end(last) - played.start(last) > 1
+        && (mozHasAudio === false || webkitAudioDecodedByteCount === 0 && webkitVideoDecodedByteCount > 0);
 }
 
 var SOUND_NAMES = { A_AC3: 'AC-3', 'ac-3': 'AC-3', A_EAC3: 'E-AC-3', 'ec-3': 'E-AC-3', A_DTS: 'DTS', dtsc: 'DTS', A_TRUEHD: 'TrueHD' };
