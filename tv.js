@@ -4,7 +4,6 @@ var TV_KEY = 'ngxp tv'; // localStorage: 'yes' or 'no', once chosen with the �
 var TV_LAST_TILE_KEY = 'ngxp tv last tile '; // sessionStorage, one for each directory
 var TV_SPEEDS = [1, 1.25, 1.5, 2];
 var TV_BAR_VISIBLE_MS = 3000;
-var TV_HOLD_MS = 1000;
 var TV_SEEK_AFTER_MS = 400;
 
 function is_tv({ userAgent, maxTouchPoints }, has_mouse) {
@@ -83,8 +82,7 @@ var BUTTONS = {
     back: ['Escape', 'GoBack', 'BrowserBack', 'Backspace'],
     previous_image: ['ArrowLeft'],
     next_image: ['ArrowRight'],
-    ok: ['Enter'],
-    play_or_pause: ['MediaPlayPause', ' '],
+    play_or_pause: ['Enter', 'MediaPlayPause', ' '],
     play: ['MediaPlay'],
     pause: ['MediaPause'],
     stop: ['MediaStop'],
@@ -93,6 +91,7 @@ var BUTTONS = {
     rewind_fast: ['MediaRewind'],
     forward_fast: ['MediaFastForward'],
     restart: ['ColorF0Red', '0'],
+    vlc: ['1'],
     next_subtitles: ['ArrowUp', 'Subtitle'],
     previous_subtitles: ['ColorF1Green'],
     speed: ['ArrowDown'],
@@ -302,7 +301,6 @@ function open_film_on_tv(tile) {
         other.click();
     });
     const close = open_screen(player, keys_for({
-        ok: press_or_hold(play_or_pause, to_vlc),
         play_or_pause: once(play_or_pause),
         play,
         pause,
@@ -312,6 +310,7 @@ function open_film_on_tv(tile) {
         rewind_fast: seeker.move(-60),
         forward_fast: seeker.move(60),
         restart: once(restart),
+        vlc: once(to_vlc),
         next_subtitles: once(() => film.next(1)),
         previous_subtitles: once(() => film.next(-1)),
         speed: once(next_speed),
@@ -376,7 +375,7 @@ function film_bar(link) {
         ...(is_pointed() && has_vlc() ? { vlc: vlc_button() } : {}),
         time: el('span'),
         progress: el('progress'),
-        keys: el('span', { innerText: '◀ ▶ 10 s   ▲ 💬   ▼ ⏩   OK ⏯' + (has_vlc() ? '   hold OK: VLC' : '') + (has_colors ? '' : '   0 ⏹') },
+        keys: el('span', { innerText: '◀ ▶ 10 s   ▲ 💬   ▼ ⏩   OK ⏯' + (has_colors ? '' : '   0 ⏹') + (has_vlc() ? '   1 🎞️' : '') },
             Object.keys(has_colors ? colors : {}).map((color) => el('b', { innerText: colors[color], style: 'border-color: ' + color }))),
         note: el('i'),
     };
@@ -404,20 +403,6 @@ function hide_bar_when_idle(screen) {
     };
     for (const event of ['mousemove', 'click', 'keydown', 'touchstart']) { screen.addEventListener(event, wake); }
     wake();
-}
-
-// For a key: press() at once, then hold() if it is still down after a while
-function press_or_hold(press, hold) {
-    let pressed_at; // undefined: hold() is done, or the key was already down when the film opened
-    return ({ repeat, timeStamp }) => {
-        if (!repeat) {
-            pressed_at = timeStamp;
-            press();
-        } else if (timeStamp - pressed_at > TV_HOLD_MS) {
-            pressed_at = undefined;
-            hold();
-        }
-    };
 }
 
 // Each time the film moves, the server has to send another part of it. So presses only move the time

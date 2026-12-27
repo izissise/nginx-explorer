@@ -306,9 +306,11 @@ function remote_tests() {
                 assert.deepEqual(subtitle_steps, [1]);
                 const speeds = TV_SPEEDS.map(() => { press('ArrowDown'); return screen().querySelector('video').playbackRate; });
                 assert.deepEqual(speeds, [1.25, 1.5, 2, 1]);
-                const holds = [0, 400, TV_HOLD_MS + 100, TV_HOLD_MS + 150].map((timeStamp, i) => { remote_keys.Enter({ repeat: i > 0, timeStamp }); return vlc.length; });
-                assert.deepEqual([...holds, ...vlc], has_vlc() ? [0, 0, 1, 1, 'b.mkv'] : [0, 0, 0, 0], 'OK held: VLC, where there is one');
-                assert.ok(has_vlc() == is_paused);
+                press('Enter');
+                assert.notOk(is_paused);
+                press('1'); press('1', { repeat: true });
+                assert.deepEqual(vlc, has_vlc() ? ['b.mkv'] : [], '1: VLC, where there is one');
+                assert.equal(is_paused, has_vlc());
                 globalThis.Hisense = {};
                 assert.deepEqual([1, 2].map(() => { press('ArrowDown'); return screen().querySelector('video').playbackRate; }), [2, 1], 'only the speeds this TV has');
                 delete globalThis.Hisense;
@@ -339,7 +341,7 @@ function remote_tests() {
 
                 const vlc_button = () => screen().querySelector('[title="play in VLC"]');
                 press('Enter');
-                assert.notOk(vlc_button(), 'a remote holds OK');
+                assert.notOk(vlc_button(), 'a remote has 1');
                 press('Escape');
                 document.documentElement.classList.add('mouse');
                 press('Enter');
