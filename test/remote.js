@@ -24,6 +24,10 @@ function remote_tests() {
             check('/S%C3%A9ries/100%25%20%231/2024/', ['a', '🗃️', '/'], ['a', 'Séries', '/S%C3%A9ries/'], ['a', '100% #1', '/S%C3%A9ries/100%25%20%231/'], ['span', '2024', '']);
         });
 
+        QUnit.test('has_scripts', function(assert) {
+            assert.deepEqual(['a.html', 'a.HTM', 'a.svg', 'a.xml', 'a.txt', 'html', 'a.html/'].map(has_scripts), [true, true, true, true, false, false, false]);
+        });
+
         QUnit.test('vlc_link', function(assert) {
             const film = new URL('http://192.168.1.2:8080/S%C3%A9ries/A%20%231%3B.mkv');
             assert.equal(vlc_link(film, { userAgent: 'Mozilla/5.0 (Android 11; Mobile; rv:162.0)' }),

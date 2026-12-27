@@ -41,7 +41,7 @@ function setup_tv() {
     document.body.prepend(el('nav', {}, path_links(pathname)));
     dom('#ftbody').forEach((list) => list.classList.toggle('posters', dom('.preview').length > 0));
     hide_subtitle_files([...dom('#ftbody tr')]);
-    for (const tile of tiles()) { tile.removeAttribute('download'); } // OK on a text file shows it
+    for (const tile of tiles().filter((tile) => !has_scripts(tile.dataset.link))) { tile.removeAttribute('download'); } // OK on a text file shows it
 
     document.addEventListener('keydown', on_remote_key);
     document.addEventListener('click', on_tile_click);
@@ -58,6 +58,11 @@ function path_links(pathname) {
         innerText: decodeURIComponent(name) || '🗃️',
         href: ['', ...names.slice(0, i), ''].join('/'),
     }));
+}
+
+// Opened from this site, these files could do all that the logged user can
+function has_scripts(link) {
+    return /\.(s?html?|xhtml|xml|svgz?)$/i.test(link);
 }
 
 // 'film.fr.srt' and 'Subs/' are of no use in the listing: the player finds them by itself
