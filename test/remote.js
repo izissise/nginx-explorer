@@ -34,6 +34,12 @@ function remote_tests() {
             assert.ok(long.startsWith(film.href + '?srt=Subs/x') && long.endsWith('x.srt') && long.length > 6700 && long.length <= 7000, 'nginx refuses a longer one');
         });
 
+        QUnit.test('is_silent', function(assert) {
+            const check = (seconds, sound) => is_silent({ played: { length: seconds ? 1 : 0, start: () => 10, end: () => 10 + seconds }, ...sound });
+            assert.deepEqual([{ mozHasAudio: false }, { webkitAudioDecodedByteCount: 0 }].map((sound) => [0, .5, 2].map((seconds) => check(seconds, sound))), Array(2).fill([false, false, true]), 'known after a second');
+            assert.deepEqual([{ mozHasAudio: true }, { webkitAudioDecodedByteCount: 9 }, {}].map((sound) => check(2, sound)), [false, false, false], 'has sound, or the browser does not say');
+        });
+
         QUnit.test('signed_path', function(assert) {
             assert.deepEqual(['', 'abc', '1234567890'.repeat(8), 'é'].map(md5), ['1B2M2Y8AsgTpgAmY7PhCfg', 'kAFQmDzST7DWlj99KOF_cg', 'V-30oivjyVWsSdouIQe2eg', 'Zt3Nl8_eq7L2-4qZm0vHbw'], 'as openssl');
             const check = (pathname, folder, end) => assert.equal(signed_path(pathname, 'bob', 'key', 1800000000), `/___ngxp/vlc/bob/1800000000/${md5('1800000000' + folder + ' key')}${end}`);

@@ -389,9 +389,16 @@ function draw_film_bar({ time, progress, speed, note }, video, at, loader) {
     progress.max = duration || 1;
     progress.value = at;
     speed.value = '⏩ {0}x'.format(video.playbackRate);
-    note.innerText = loader.note();
+    note.innerText = loader.note() || (is_silent(video) ? '🔇 no sound here' + (has_vlc() ? ', try 🎞️' : '') : '');
     const is_music = !video.videoWidth;
     video.parentNode.classList.toggle('awake', video.paused || is_music || video.error); // the bar stays
+}
+
+// Browsers play a film without its sound when they cannot read it (AC-3, E-AC-3, DTS), and do not say so.
+// Only Firefox has mozHasAudio; the others count what they decoded, so after a second of film
+function is_silent({ mozHasAudio, webkitAudioDecodedByteCount, played }) {
+    const last = played.length - 1;
+    return last >= 0 && played.end(last) - played.start(last) > 1 && (mozHasAudio === false || webkitAudioDecodedByteCount === 0);
 }
 
 function hide_bar_when_idle(screen) {
