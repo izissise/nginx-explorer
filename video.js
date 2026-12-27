@@ -3,6 +3,8 @@
 var SUBTITLES_READ_AHEAD_SECONDS = 60;
 var PLACE_KEY = 'ngxp place '; // localStorage, one for each film that was not seen to its end
 var PLACE_EVERY_SECONDS = 5;
+var SUBTITLES_KEY = 'ngxp subtitles'; // localStorage, the name of the last ones chosen
+var SUBTITLES_FOLDER = /^sub(s|titles)?\/$/i;
 var MKV = { subtitles: mkv_subtitles, frame: mkv_frame, parts: mkv_parts }, MP4 = { subtitles: mp4_subtitles, frame: mp4_frame, parts: mp4_parts };
 var FORMATS = { mkv: MKV, webm: MKV, mp4: MP4, m4v: MP4, mov: MP4 }; // the films that can be read here
 
@@ -14,10 +16,11 @@ function open_film(player, on_choice) {
     video.after(canvas);
     const subtitles = subtitle_choice(video, (picture) => draw_picture(canvas, video, picture), on_choice);
     if (FILM_EXTENSIONS.includes(file_ext(film))) { keep_place(video, PLACE_KEY + document.location.pathname + film); } // not for music
-    const files = [...dom('#ftbody tr')].map((tr) => tr.cells[0].dataset.sort);
-    for (const { file, label } of srt_files_of(film, files)) { subtitles.add_file(label, fetch_srt(file)); }
     const format = FORMATS[file_ext(film)];
-    if (format) { format.subtitles(range_reader(film)).then(subtitles.set_inside).catch(log_failure(film)); }
+    subtitle_files(film).then((files) => {
+        for (const { file, label } of files) { subtitles.add_file(label, () => fetch_srt(file)); }
+        return format && format.subtitles(range_reader(film)).then(subtitles.set_inside);
+    }).catch(log_failure(film));
     return subtitles;
 }
 
@@ -35,16 +38,19 @@ function keep_place(video, key) {
     });
 }
 
-function play_in_vlc(link) {
-    const href = vlc_link(new URL(encodeURIComponent(link), document.location.href), navigator);
+async function play_in_vlc(link) {
+    const subtitles = navigator.userAgent.includes('Android') ? [] : await subtitle_files(link); // VLC on Android takes only files of the device
+    const href = vlc_link(new URL(encode_path(link), document.location.href), navigator, subtitles.map(({ file }) => file));
     el('a', { href, ...(href.startsWith('data:') ? { download: link + '.m3u' } : {}) }).click();
 }
 
 // shortcut: VLC is not logged in and only plays what needs no login; links signed by nginx would do for the rest
-function vlc_link({ href, host, pathname, protocol }, { userAgent }) {
-    return userAgent.includes('Android')
-        ? `intent://${host}${pathname}#Intent;scheme=${protocol.slice(0, -1)};package=org.videolan.vlc;type=video/*;end`
-        : 'data:audio/x-mpegurl,' + encodeURIComponent(`#EXTM3U\n${href}\n`); // a playlist, a computer opens it with VLC
+function vlc_link({ href, host, pathname, protocol }, { userAgent }, subtitles = []) {
+    if (userAgent.includes('Android')) { return `intent://${host}${pathname}#Intent;scheme=${protocol.slice(0, -1)};package=org.videolan.vlc;type=video/*;end`; }
+    // a playlist, a computer opens it with VLC. The subtitles are for an add-on of VLC, nginx ignores them and refuses an address over 8 KB
+    const name = decodeURIComponent(pathname.split('/').pop()).replace(/\s+/g, ' ');
+    const query = subtitles.slice(0, 40).map((file, i) => (i ? '&' : '?') + 'srt=' + encode_path(file)).join('');
+    return 'data:audio/x-mpegurl,' + encodeURIComponent(`#EXTM3U\n#EXTINF:-1,${name}\n${href}${query}\n`);
 }
 
 // next(1) goes through the subtitles read here (.srt files, then inside the film), then the
@@ -88,12 +94,17 @@ function subtitle_choice(video, show_picture, on_choice) {
         next(step) {
             const all = [...choices(), null];
             chosen = all[(all.indexOf(chosen) + step + all.length) % all.length];
+            if (chosen) { keep(SUBTITLES_KEY, chosen.label); }
             show();
         },
-        add_file(label, lines) { // lines: a promise
-            const track = add(label, () => () => {});
+        add_file(label, read) { // read() is called when they are chosen: there can be 30 files
+            let is_read = false;
+            add(label, (track) => () => {
+                if (is_read) { return; }
+                is_read = true;
+                read().then((lines) => lines.forEach((line) => add_line(track, line))).catch(log_failure(label));
+            });
             show();
-            return lines.then((all) => all.forEach((line) => add_line(track, line))).catch(log_failure(label));
         },
         set_inside(tracks) {
             inside = tracks;
@@ -146,6 +157,52 @@ function range_reader(link) {
 
 /* Subtitle files */
 
+// [{ file, label }]
+async function subtitle_files(film) {
+    const files = [...dom('#ftbody tr')].map((tr) => tr.cells[0].dataset.sort);
+    return [...srt_files_of(film, files), ...(await srt_files_in_folder(film, files).catch(log_failure('subtitles')) || [])];
+}
+
+// Subs/film/2_English.srt, Subs/film.en.srt, or Subs/2_English.srt when there is only one film
+async function srt_files_in_folder(film, files) {
+    let folder = files.find((file) => SUBTITLES_FOLDER.test(file));
+    if (!folder) { return []; }
+    let names = await list_files(folder);
+    const own_folder = film.slice(0, film.lastIndexOf('.')) + '/', has_own_folder = names.includes(own_folder);
+    if (has_own_folder) { names = await list_files(folder += own_folder); }
+
+    const found = srt_files_of(film, names), count = {};
+    if (has_own_folder || files.filter((file) => FILM_EXTENSIONS.includes(file_ext(file))).length == 1) {
+        const others = names.filter((name) => file_ext(name) == 'srt' && !found.some(({ file }) => file == name));
+        for (const file of others.sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))) {
+            const language = file.slice(0, -'.srt'.length).replace(/^\d+[_. -]+/, '');
+            count[language] = (count[language] || 0) + 1;
+            found.push({ file, label: count[language] > 1 ? language + ' ' + count[language] : language });
+        }
+    }
+    for (const wanted of [browser_language(), localStorage.getItem(SUBTITLES_KEY)]) { // the first one is shown: the last chosen, or else the language of the browser
+        const at = found.findIndex(({ label }) => label == wanted);
+        if (at > 0) { found.unshift(...found.splice(at, 1)); }
+    }
+    return found.map(({ file, label }) => ({ file: folder + file, label }));
+}
+
+// 'French'. shortcut: nothing before Chrome 81, these TVs start with the first file until one is chosen
+function browser_language() {
+    return Intl.DisplayNames ? new Intl.DisplayNames('en', { type: 'language' }).of(navigator.language.split('-')[0]) : '';
+}
+
+async function list_files(folder) {
+    const page = await (await fetch_file(folder)).text();
+    return page.split('<a href="').slice(1).map((link) => decodeURIComponent(link.slice(0, link.indexOf('"'))));
+}
+
+async function fetch_file(link) {
+    const response = await fetch(encode_path(link));
+    if (!response.ok) { throw new Error('refused ({0})'.format(response.status)); }
+    return response;
+}
+
 // film.srt, film.fr.srt... for film.mkv
 function srt_files_of(film, files) {
     const base = film.slice(0, film.lastIndexOf('.') + 1);
@@ -154,9 +211,7 @@ function srt_files_of(film, files) {
 }
 
 async function fetch_srt(link) {
-    const response = await fetch(encodeURIComponent(link));
-    if (!response.ok) { throw new Error('refused ({0})'.format(response.status)); }
-    return parse_srt(decode_text(new Uint8Array(await response.arrayBuffer())));
+    return parse_srt(decode_text(new Uint8Array(await (await fetch_file(link)).arrayBuffer())));
 }
 
 // UTF-16 says so in its first 2 bytes; old subtitle files are often not UTF-8
@@ -672,7 +727,8 @@ async function photo_preview(link, size) {
     } finally { URL.revokeObjectURL(url); }
 }
 
-// Cameras and phones put a small copy at the start of a .jpg, that is not turned like the photo is: { small, turns }, in quarters
+// Cameras and phones put a small copy at the start of a .jpg, that is not turned like the photo is: { small, turns }, in quarters,
+// and what they know of the photo: { photo, read_tags }, for photo_details()
 // Format: https://www.media.mit.edu/pia/Research/deepview/exif.html
 function exif_of(bytes) {
     const EXIF = 0xE1, HEADER = 10, ORIENTATION = 0x0112, SMALL_AT = 0x0201, SMALL_SIZE = 0x0202, TURNS = { 3: 2, 6: 1, 8: 3 };
@@ -681,16 +737,44 @@ function exif_of(bytes) {
     if (bytes[at] != 0xFF) { return {}; }
 
     const exif = bytes.subarray(at + HEADER), view = new DataView(exif.buffer, exif.byteOffset), is_little = exif[0] == 0x49; // I for Intel
+    const u16 = (at) => view.getUint16(at, is_little), u32 = (at) => view.getUint32(at, is_little);
+    const SIZES = { 3: 2, 4: 4, 5: 8 }, READ = { // by type
+        2: (at, length) => utf8(exif.subarray(at, at + length)).trim(),
+        3: u16,
+        5: (at, length) => Array.from({ length }, (_, i) => u32(at + i * 8) / u32(at + i * 8 + 4)),
+    };
     const read_tags = (at) => {
-        const count = view.getUint16(at, is_little), tags = { next: view.getUint32(at + 2 + count * 12, is_little) };
+        const count = u16(at), tags = { next: u32(at + 2 + count * 12) };
         for (let i = 0, tag = at + 2; i < count; i++, tag += 12) {
-            const is_short = view.getUint16(tag + 2, is_little) == 3;
-            tags[view.getUint16(tag, is_little)] = is_short ? view.getUint16(tag + 8, is_little) : view.getUint32(tag + 8, is_little);
+            const type = u16(tag + 2), length = u32(tag + 4), size = length * (SIZES[type] || 1);
+            const value = size > 4 ? u32(tag + 8) : tag + 8; // a long one is elsewhere
+            if (value + size <= exif.length) { tags[u16(tag)] = (READ[type] || u32)(value, length); }
         }
         return tags;
     };
-    const photo = read_tags(view.getUint32(4, is_little)), small = photo.next ? read_tags(photo.next) : {};
-    return { small: small[SMALL_AT] && exif.subarray(small[SMALL_AT], small[SMALL_AT] + small[SMALL_SIZE]), turns: TURNS[photo[ORIENTATION]] || 0 };
+    const photo = read_tags(u32(4)), small = photo.next ? read_tags(photo.next) : {};
+    return { small: small[SMALL_AT] && exif.subarray(small[SMALL_AT], small[SMALL_AT] + small[SMALL_SIZE]), turns: TURNS[photo[ORIENTATION]] || 0, photo, read_tags };
+}
+
+// { text: '2024-07-14 18:32   Pixel 7   1/125 s   f/1.8   ISO 100   26 mm', place: [48.8584, 2.2945] }, what there is of it
+function photo_details({ photo, read_tags }) {
+    if (!photo) { return { text: '' }; }
+    const { 0x0110: camera, 0x8769: shot_at, 0x8825: gps_at } = photo;
+    const { 0x9003: date = '', 0x829A: [seconds] = [], 0x829D: [aperture] = [], 0x8827: iso, 0x920A: [zoom] = [], 0xA405: zoom_35mm } = shot_at ? read_tags(shot_at) : {};
+    const { 1: north, 2: latitude = [], 3: east, 4: longitude = [] } = gps_at ? read_tags(gps_at) : {};
+    const degrees = ([degrees, minutes, seconds], is_negative) => Number(((degrees + minutes / 60 + seconds / 3600) * (is_negative ? -1 : 1)).toFixed(5));
+    const place = [degrees(latitude, north == 'S'), degrees(longitude, east == 'W')];
+    const [day] = date.match(/^[1-9]\d{3}:\d\d:\d\d \d\d:\d\d/) || ['']; // zeros or spaces when the camera did not know
+    const text = [
+        day.replace(':', '-').replace(':', '-'),
+        camera,
+        seconds > 0 && (seconds < .3 ? '1/' + Math.round(1 / seconds) : Math.round(seconds * 10) / 10) + ' s',
+        aperture > 0 && 'f/' + Math.round(aperture * 10) / 10,
+        iso && 'ISO ' + iso,
+        (zoom_35mm || zoom > 0) && Math.round(zoom_35mm || zoom) + ' mm',
+    ].filter(Boolean).join('   ');
+    const is_real = Math.abs(place[0]) <= 90 && Math.abs(place[1]) <= 180 && place.some(Boolean); // 0, 0 when the phone did not know
+    return is_real ? { text, place } : { text };
 }
 
 function turned(img, width, height, turns) {

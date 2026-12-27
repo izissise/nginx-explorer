@@ -70,6 +70,36 @@ function subtitles_tests() {
                 await assert.rejects(answer.text(), 'the download was stopped');
             });
         });
+        // folders: { address: its files }, the language of the browser, the last subtitles chosen
+        const found_in = async (film, files, folders, language = 'xx', chosen = '') => {
+            const real = { fetch: globalThis.fetch, dom: globalThis.dom, browser_language: globalThis.browser_language };
+            Object.assign(globalThis, {
+                dom: () => files.map((sort) => ({ cells: [{ dataset: { sort } }] })), browser_language: () => language,
+                fetch: async (url) => folders[url] ? new Response(['../', ...folders[url]].map((name) => `<a href="${name.split('/').map(encodeURIComponent).join('/')}">${name.slice(0, 9)}..&gt;</a>  21-May-2020 10:00  9\n`).join('')) : new Response('', { status: 404 }),
+            });
+            localStorage.setItem(SUBTITLES_KEY, chosen);
+            try { return (await subtitle_files(film)).map(({ file, label }) => label + '=' + file); } finally { Object.assign(globalThis, real); localStorage.removeItem(SUBTITLES_KEY); }
+        };
+        QUnit.test('subtitle_files, a folder for each film', async function(assert) {
+            const LANGUAGES = 'English Portuguese Arabic Czech Danish German Greek Spanish Spanish Finnish French Hebrew Hungarian Indonesian Italian Japanese Korean Bokmal Dutch Polish Portuguese Romanian Russian Swedish Thai Turkish Vietnamese Chinese Chinese'.split(' ');
+            const NAME = 'The.Circle.S01E10 #1', FOLDER = 'Subs/' + NAME + '/', files = [NAME + '.mp4', 'The.Circle.S01E11.mp4', 'Subs/'];
+            const folders = { 'Subs/': [NAME + '/', 'The.Circle.S01E11/'], 'Subs/The.Circle.S01E10%20%231/': LANGUAGES.map((name, i) => `${i + 2}_${name}.srt`).sort() }; // 10_ is before 2_, as nginx does
+            const found = await found_in(files[0], files, folders);
+            assert.equal(found.length, 29);
+            assert.equal(found[0], `English=${FOLDER}2_English.srt`);
+            assert.deepEqual([found[7], found[8], found[19], found[28]], [`Spanish=${FOLDER}9_Spanish.srt`, `Spanish 2=${FOLDER}10_Spanish.srt`, `Polish=${FOLDER}21_Polish.srt`, `Chinese 2=${FOLDER}30_Chinese.srt`]);
+            const first = async (...wanted) => (await found_in(files[0], files, folders, ...wanted)).slice(0, 3).map((one) => one.split('=')[0]).join();
+            assert.equal(await first('French'), 'French,English,Portuguese', 'the language of the browser');
+            assert.equal(await first('French', 'Spanish 2'), 'Spanish 2,French,English', 'the last chosen');
+            assert.equal(await first('French', 'fre SDH'), 'French,English,Portuguese', 'it was in another film');
+        });
+        QUnit.test('subtitle_files, the other places', async function(assert) {
+            const subs = { 'subs/': ['English.srt', 'a.fr.srt', 'a.nfo'] };
+            assert.deepEqual(await found_in('a.mkv', ['a.mkv', 'a.srt', 'subs/', 'a.txt'], subs), ['srt=a.srt', 'fr.srt=subs/a.fr.srt', 'English=subs/English.srt'], 'one film');
+            assert.deepEqual(await found_in('a.mkv', ['a.mkv', 'b.mkv', 'subs/'], subs), ['fr.srt=subs/a.fr.srt'], 'English.srt is of a or b');
+            assert.deepEqual(await found_in('a.mkv', ['a.mkv', 'a.srt', 'Subs/'], {}), ['srt=a.srt'], 'a folder that cannot be read');
+            assert.deepEqual(await found_in('a.mkv', ['a.mkv', 'Subs.srt', 'Submarine/'], {}), []);
+        });
         QUnit.test('fetch_srt', (assert) => with_server(new Response('1\n00:00:01,000 --> 00:00:02,000\none'), async () => {
             assert.equal((await fetch_srt('film.srt'))[0].text, 'one');
         }));
@@ -437,7 +467,8 @@ function subtitles_tests() {
         });
     });
 
-    QUnit.module('subtitle_choice', function() {
+    QUnit.module('subtitle_choice', function(hooks) {
+        hooks.afterEach(() => localStorage.removeItem(SUBTITLES_KEY));
         const player_with = () => {
             const video = fake_video(), names = [], pictures = [];
             const subtitles = subtitle_choice(video, (picture) => pictures.push(picture), (name) => names.push(name));
@@ -451,8 +482,8 @@ function subtitles_tests() {
         });
         QUnit.test('next() goes through all of them, one at a time', function(assert) {
             const { video, names, subtitles, press } = player_with();
-            subtitles.add_file('srt', Promise.resolve([]));
-            subtitles.add_file('fr.srt', Promise.resolve([]));
+            subtitles.add_file('srt', () => Promise.resolve([]));
+            subtitles.add_file('fr.srt', () => Promise.resolve([]));
             subtitles.set_inside([inside('jpn')]);
             assert.equal(showing(video), 'srt', 'the first one is on');
             assert.equal(names.pop(), 'srt');
@@ -460,7 +491,7 @@ function subtitles_tests() {
         });
         QUnit.test('none stays none when others arrive or the film plays again', function(assert) {
             const { video, names, subtitles, press } = player_with();
-            subtitles.add_file('srt', Promise.resolve([]));
+            subtitles.add_file('srt', () => Promise.resolve([]));
             assert.equal(press(), '');
             subtitles.set_inside([inside('fre')]);
             video.add(fake_track('', 'eng'));
@@ -470,8 +501,8 @@ function subtitles_tests() {
         });
         QUnit.test('a choice stays when others arrive', function(assert) {
             const { video, subtitles, press } = player_with();
-            subtitles.add_file('srt', Promise.resolve([]));
-            subtitles.add_file('fr.srt', Promise.resolve([]));
+            subtitles.add_file('srt', () => Promise.resolve([]));
+            subtitles.add_file('fr.srt', () => Promise.resolve([]));
             press();
             subtitles.set_inside([inside('jpn')]);
             assert.equal(showing(video), 'fr.srt');
@@ -487,7 +518,7 @@ function subtitles_tests() {
         });
         QUnit.test('the ones of the browser see a change, a TV shows them otherwise', function(assert) {
             const { video, subtitles } = player_with(), modes = [];
-            subtitles.add_file('srt', Promise.resolve([]));
+            subtitles.add_file('srt', () => Promise.resolve([]));
             video.add(Object.defineProperty(fake_track('', 'fre'), 'mode', { set: (mode) => modes.push(mode) }));
             assert.equal(modes.join(), 'hidden,disabled');
         });
@@ -507,14 +538,28 @@ function subtitles_tests() {
         });
         QUnit.test('lines of a file', async function(assert) {
             const { video, subtitles } = player_with();
-            await subtitles.add_file('srt', Promise.resolve([text_line(1), text_line(5)]));
+            subtitles.add_file('srt', () => Promise.resolve([text_line(1), text_line(5)]));
+            await settled();
             assert.equal(video.textTracks[0].cues.map((cue) => cue.text).join(), '1,5');
+        });
+        QUnit.test('a file is read when it is chosen, once', async function(assert) {
+            const { video, subtitles, press } = player_with(), asked = [];
+            for (const name of ['English', 'French', 'Thai']) { subtitles.add_file(name, async () => { asked.push(name); return [text_line(1)]; }); }
+            video.send('timeupdate');
+            assert.equal(asked.join(), 'English');
+            press();
+            assert.equal(localStorage.getItem(SUBTITLES_KEY), 'French', 'for the next film');
+            press(); press(); press(); press();
+            await settled();
+            assert.equal(asked.join(), 'English,French,Thai');
+            assert.equal(video.textTracks[0].cues.length, 1);
         });
         QUnit.test('a file that fails does not stop the others', async function(assert) {
             const { video, subtitles, press } = player_with();
-            await subtitles.add_file('srt', Promise.reject(new Error('404')));
-            await subtitles.add_file('fr.srt', Promise.resolve([text_line(1)]));
+            subtitles.add_file('srt', () => Promise.reject(new Error('404')));
+            subtitles.add_file('fr.srt', () => Promise.resolve([text_line(1)]));
             assert.equal(press(), 'fr.srt');
+            await settled();
             assert.equal(video.textTracks[1].cues.length, 1);
         });
         QUnit.test('only the chosen track of the film is read, as it plays', async function(assert) {

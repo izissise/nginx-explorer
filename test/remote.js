@@ -28,7 +28,8 @@ function remote_tests() {
             const film = new URL('http://192.168.1.2:8080/S%C3%A9ries/A%20%231%3B.mkv');
             assert.equal(vlc_link(film, { userAgent: 'Mozilla/5.0 (Android 11; Mobile; rv:162.0)' }),
                 'intent://192.168.1.2:8080/S%C3%A9ries/A%20%231%3B.mkv#Intent;scheme=http;package=org.videolan.vlc;type=video/*;end');
-            assert.equal(decodeURIComponent(vlc_link(film, { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' }).split(',')[1]), '#EXTM3U\n' + film.href + '\n');
+            assert.equal(decodeURIComponent(vlc_link(film, { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' }).split(',').slice(1).join()), '#EXTM3U\n#EXTINF:-1,A #1;.mkv\n' + film.href + '\n');
+            assert.ok(decodeURIComponent(vlc_link(film, { userAgent: '' }, ['A & é.srt', 'Subs/A/2_English.srt'])).endsWith('/A%20%231%3B.mkv?srt=A%20%26%20%C3%A9.srt&srt=Subs/A/2_English.srt\n'), 'for the add-on of VLC');
         });
 
         QUnit.test('box_towards', function(assert) {
@@ -230,13 +231,16 @@ function remote_tests() {
 
         // in a browser: a listing of 2 columns, moved with keys
         QUnit[document.body ? 'test' : 'skip']('a listing and its player', async function(assert) {
-            const LINKS = ['a.mkv', 'a.fr.srt', 'b.mkv', 'other.srt', 'photo 1.png', 'photo 2.png', 'dir/'];
+            const LINKS = ['a.mkv', 'a.fr.srt', 'b.mkv', 'other.srt', 'photo 1.png', 'photo 2.png', 'dir/', 'Subs/'];
             const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
             const rows = LINKS.map((link) => el('tr', { style: 'display: block; height: 20px' }, [format_name(link, link), format_size(1000)]));
             const list = table(['Filename'], rows);
             dom('#qunit-fixture')[0].append(el('style', { innerText: '.hide { display: none !important }' }), list);
             dom('#ftbody')[0].style = 'display: grid; grid-template-columns: 100px 100px';
-            const real = { film_player, open_film, play_in_vlc, film_loader }, vlc = [];
+            const real = { film_player, open_film, play_in_vlc, film_loader, range_reader, exif_of, photo_details }, vlc = [];
+            range_reader = (link) => async () => link;
+            exif_of = (start) => start;
+            photo_details = (text) => ({ text, place: [48.8584, -2.2945] });
             film_loader = (video, size, play) => ({ ...real.film_loader(video, size, play), fill: play });
             play_in_vlc = (link) => { vlc.push(link); };
             let is_paused = true;
@@ -262,7 +266,7 @@ function remote_tests() {
             document.addEventListener('click', on_tile_click);
             try {
                 hide_subtitle_files(rows);
-                assert.deepEqual(tiles().map((tile) => tile.dataset.link), LINKS.filter((link) => link != 'a.fr.srt'), 'the subtitles of a film are not listed');
+                assert.deepEqual(tiles().map((tile) => tile.dataset.link), LINKS.filter((link) => !['a.fr.srt', 'Subs/'].includes(link)), 'the subtitles of a film are not listed');
                 document.activeElement.blur();
                 press('ArrowDown');
                 assert.equal(at(), 'a.mkv', 'starts on the first one');
@@ -336,6 +340,9 @@ function remote_tests() {
                 press('ArrowRight'); press('ArrowLeft'); press('ArrowLeft');
                 assert.ok(screen().querySelector('img').src.endsWith('/photo%201.png'), 'stops at the first image');
                 assert.equal(screen().querySelector('.tv_bar').innerText.replace(/\s+/g, ' '), 'photo 1.png1 / 2 ◀ ▶', 'says which one');
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                assert.equal(screen().querySelector('.tv_bar i').innerText.replace(/\s+/g, ' '), 'photo 1.png 📍 48.8584° N, 2.2945° W', 'and what the camera wrote, once');
+                assert.equal(screen().querySelector('.tv_bar a').href, 'https://www.openstreetmap.org/?mlat=48.8584&mlon=-2.2945#map=15/48.8584/-2.2945');
                 press('Backspace');
                 assert.equal(at(), 'photo 1.png', 'on the tile of the last image seen');
 

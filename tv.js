@@ -60,12 +60,12 @@ function path_links(pathname) {
     }));
 }
 
-// 'film.fr.srt' is of no use in the listing: the player finds it by itself
+// 'film.fr.srt' and 'Subs/' are of no use in the listing: the player finds them by itself
 function hide_subtitle_files(rows) {
     const files = rows.map((tr) => tr.cells[0].dataset.sort);
     const films = files.filter((file) => FILM_EXTENSIONS.includes(file_ext(file)));
     const subtitles = films.flatMap((film) => srt_files_of(film, files).map(({ file }) => file));
-    rows.forEach((tr, i) => tr.classList.toggle('hide', subtitles.includes(files[i])));
+    rows.forEach((tr, i) => tr.classList.toggle('hide', subtitles.includes(files[i]) || films.length > 0 && SUBTITLES_FOLDER.test(files[i])));
 }
 
 /* The keys of the remote */
@@ -220,15 +220,30 @@ function open_screen(screen, keys, on_close) {
     return close;
 }
 
+// '48.8584° N, 2.2945° E', opens the map there. Nothing is sent to it before a click
+function map_link([latitude, longitude]) {
+    return el('a', {
+        innerText: '{0}° {1}, {2}° {3}'.format(Math.abs(latitude), latitude < 0 ? 'S' : 'N', Math.abs(longitude), longitude < 0 ? 'W' : 'E'),
+        href: 'https://www.openstreetmap.org/?mlat={0}&mlon={1}#map=15/{0}/{1}'.format(latitude, longitude),
+        target: '_blank', rel: 'noopener noreferrer',
+    });
+}
+
 function open_image_on_tv(tile) {
     const images = tiles().filter(({ dataset }) => IMAGE_EXTENSIONS.includes(file_ext(dataset.link)));
-    const img = el('img'), title = el('span'), keys = el('span');
-    const screen = el('div', {}, [img, el('div', { className: 'tv_bar' }, [title, keys])]);
+    const img = el('img'), title = el('span'), keys = el('span'), bar = el('div', { className: 'tv_bar' }, [title, keys, el('i')]);
+    const screen = el('div', {}, [img, bar]);
     let current = images.indexOf(tile);
     const show = (index) => {
         if (!images[index]) { return; } // before the first one or after the last one
         current = index;
         const { link } = images[index].dataset;
+        const details = el('i'); // a new one for each photo: what is read too late goes nowhere
+        bar.replaceChild(details, bar.querySelector('i'));
+        range_reader(link)(0, PHOTO_START_BYTES).then((start) => {
+            const { text, place } = photo_details(exif_of(start));
+            details.append(text, ...(place ? ['   📍 ', map_link(place)] : []));
+        }).catch(log_failure(link));
         img.src = encodeURIComponent(link);
         title.innerText = link;
         keys.innerText = '{0} / {1}   ◀ ▶'.format(index + 1, images.length);

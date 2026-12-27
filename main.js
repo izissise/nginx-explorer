@@ -84,11 +84,16 @@ function file_ext(path) {
     return path.slice(path.lastIndexOf('.') + 1).toLowerCase();
 }
 
+// 'Film #1: what?/a.srt', but not its '/'
+function encode_path(link) {
+    return link.split('/').map(encodeURIComponent).join('/');
+}
+
 function format_name(name, link) {
     var fileext = file_ext(link);
     var isdir = link.endsWith('/');
     var html = el('a', {
-        href: link.split('/').map(encodeURIComponent).join('/'), // 'Film #1: what?/'
+        href: encode_path(link),
         rel: 'noopener', // tabnabbing
         ...(isdir ? {} : { download: name })
     }, [

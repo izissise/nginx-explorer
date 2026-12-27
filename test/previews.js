@@ -225,6 +225,18 @@ function previews_tests() {
             check(new TextEncoder().encode('\x89PNG, or anything'), undefined, undefined);
             check(new Uint8Array(), undefined, undefined);
         });
+        QUnit.test('photo_details', function(assert) {
+            // an EXIF part written by another program (PIL)
+            const photo = new Uint8Array('ffd8ffe1011a4578696600004d4d002a00000008000401100002000000080000003e0112000300000001000100008769000400000001000000468825000400000001000000ac00000000506978656c2037000005829a00050000000100000088829d00050000000100000090882700030000000100640000900300020000001400000098a405000300000001001a000000000000000000010000007d0000000900000005323032343a30373a31342031383a33323a303500000400010002000000024e0000000002000500000003000000e20003000200000002570000000004000500000003000000fa0000000000000030000000010000003300000001000002f40000001900000002000000010000001100000001000000c900000005'.match(/../g).map((byte) => parseInt(byte, 16)));
+            assert.deepEqual(photo_details(exif_of(photo)), { text: '2024-07-14 18:32   Pixel 7   1/125 s   f/1.8   ISO 100   26 mm', place: [48.8584, -2.2945] });
+
+            const details = (camera, shot, gps) => photo_details({ photo: { 0x0110: camera, 0x8769: 'shot', 0x8825: 'gps' }, read_tags: (part) => ({ shot, gps })[part] });
+            assert.deepEqual(details('X100', { 0x829A: [2.5], 0x920A: [23.04] }, { 1: 'S', 2: [33, 51, 24], 3: 'E', 4: [151, 12, 0] }), { text: 'X100   2.5 s   23 mm', place: [-33.85667, 151.2] });
+            assert.deepEqual(details('', { 0x9003: '0000:00:00 00:00:00', 0x829A: [NaN], 0x829D: [NaN] }, { 1: 'N', 2: [0, 0, 0], 3: 'E', 4: [0, 0, 0] }), { text: '' }, 'what the camera did not know');
+            assert.deepEqual(details('X', {}, { 2: [NaN, NaN, NaN], 4: [1, 2, 3] }), { text: 'X' });
+            assert.deepEqual(photo_details({ photo: { 0x0110: 'X' } }), { text: 'X' });
+            assert.deepEqual([camera_photo({}), new Uint8Array()].map((bytes) => photo_details(exif_of(bytes))), [{ text: '' }, { text: '' }]);
+        });
         // [bytes asked, bytes shown, its size]
         const preview_of = async (photo, size) => {
             const log = [];

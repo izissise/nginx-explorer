@@ -393,8 +393,12 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     grid-column: 3 / -1; /* the keys */
     white-space: pre;
 }
-.tv .tv_bar i { /* about the loading */
+.tv .tv_bar i { /* about the loading, or the photo */
     grid-column: 1 / -1;
+    white-space: pre-wrap;
+}
+.tv .tv_bar a {
+    color: inherit;
 }
 .tv .tv_bar i:empty {
     display: none;
