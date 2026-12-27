@@ -44,6 +44,30 @@ function remote_tests() {
             assert.deepEqual([{ mozHasAudio: true }, { webkitAudioDecodedByteCount: 9 }, {}].map((sound) => check(2, sound)), [false, false, false], 'has sound, or the browser does not say');
         });
 
+        QUnit.test('sound_note_of', async function(assert) {
+            const real = { has_vlc }, played = { length: 1, start: () => 0, end: () => 2 };
+            const note_of = async (sounds, mozHasAudio = false) => {
+                FORMATS.test = { sounds };
+                const note = sound_note_of({ mozHasAudio, played }, 'a.test'), first = note();
+                await new Promise((resolve) => setTimeout(resolve));
+                return [first, note()];
+            };
+            has_vlc = () => true;
+            try {
+                const UNKNOWN = '🔇 this browser cannot play the sound of this film, try 🎞️';
+                assert.deepEqual(await note_of(async () => ['A_EAC3', 'ec-3', 'A_OTHER']), [UNKNOWN, '🔇 this browser cannot play the sound of this film (E-AC-3, A_OTHER), try 🎞️']);
+                assert.deepEqual(await note_of(async () => []), [UNKNOWN, '🔇 this film has no sound']);
+                assert.deepEqual(await note_of(async () => undefined), [UNKNOWN, UNKNOWN]);
+                assert.deepEqual(await note_of(async () => { throw new Error('cut'); }), [UNKNOWN, UNKNOWN]);
+                assert.deepEqual(await note_of(() => assert.ok(false, 'reads the tracks of a film that has its sound'), true), ['', '']);
+                has_vlc = () => false;
+                assert.equal((await note_of(async () => ['A_DTS']))[1], '🔇 this browser cannot play the sound of this film (DTS)');
+            } finally {
+                delete FORMATS.test;
+                Object.assign(globalThis, real);
+            }
+        });
+
         QUnit.test('signed_path', function(assert) {
             assert.deepEqual(['', 'abc', '1234567890'.repeat(8), 'é'].map(md5), ['1B2M2Y8AsgTpgAmY7PhCfg', 'kAFQmDzST7DWlj99KOF_cg', 'V-30oivjyVWsSdouIQe2eg', 'Zt3Nl8_eq7L2-4qZm0vHbw'], 'as openssl');
             const check = (pathname, folder, end) => assert.equal(signed_path(pathname, 'bob', 'key', 1800000000), `/___ngxp/vlc/bob/1800000000/${md5('1800000000' + folder + ' key')}${end}`);

@@ -292,6 +292,17 @@ function subtitles_tests() {
     const reader_of = (bytes) => async (at, size) => bytes.subarray(at, at + size);
     const mp4_lines = async (track) => (await Promise.all(track.lines.map((line) => line.read()))).map((line) => [line.start, line.end, line.text].join(' ')).join('|');
 
+    QUnit.test('the sound tracks of a film', async function(assert) {
+        const in_mkv = async (description) => { const bytes = film(description); return mkv_sounds(async (at, size) => bytes.subarray(at, at + size)); };
+        const VIDEO = { type: 1, codec: 'V_VP9' };
+        assert.deepEqual(await in_mkv({ tracks: [VIDEO, { type: 2, codec: 'A_EAC3' }, {}, { type: 2, codec: 'A_AAC' }] }), ['A_EAC3', 'A_AAC']);
+        assert.deepEqual(await in_mkv({ tracks: [VIDEO, {}] }), [], 'none');
+        assert.notOk(await in_mkv({ tracks: [VIDEO], has_index: false }), 'not known');
+        assert.deepEqual(await mp4_sounds(reader_of(mp4_film([{ type: 'vide', format: 'avc1' }, { type: 'soun', format: 'ec-3' }, {}]))), ['ec-3']);
+        assert.deepEqual(await mp4_sounds(reader_of(mp4_film([{ type: 'vide', format: 'avc1' }]))), [], 'none');
+        assert.notOk(await mp4_sounds(reader_of(new Uint8Array())), 'not known');
+    });
+
     QUnit.module('mp4_subtitles', function() {
         const samples = [[1000, tx3g('')], [1500, tx3g('Été')], [500, tx3g('')], [2000, tx3g('Hiver, {\\an8}deux\nlignes')]];
         const EXPECTED = '1 2.5 Été|3 5 Hiver, deux\nlignes';

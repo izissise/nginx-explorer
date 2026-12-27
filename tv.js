@@ -275,7 +275,8 @@ function open_film_on_tv(tile) {
     const { link } = tile.dataset;
     const player = film_player(link), video = player.querySelector('video');
     const bar = film_bar(link);
-    const draw = () => draw_film_bar(bar, video, seeker.time(), loader);
+    const sound_note = sound_note_of(video, link);
+    const draw = () => draw_film_bar(bar, video, seeker.time(), loader, sound_note);
     const seeker = seeker_of(video, draw);
 
     const play = () => video.play().catch(log_failure(link));
@@ -397,7 +398,7 @@ function film_bar(link) {
     };
 }
 
-function draw_film_bar({ time, progress, speed, note }, video, at, loader) {
+function draw_film_bar({ time, progress, speed, note }, video, at, loader, sound_note) {
     const duration = Number.isFinite(video.duration) ? video.duration : 0; // not known at first
     const is_waiting = loader.is_filling() || !video.paused && video.readyState < 3; // HAVE_FUTURE_DATA
     const state = is_waiting ? '⏳' : video.paused ? '⏸' : '▶';
@@ -405,17 +406,38 @@ function draw_film_bar({ time, progress, speed, note }, video, at, loader) {
     progress.max = duration || 1;
     progress.value = at;
     speed.value = '⏩ {0}x'.format(video.playbackRate);
-    note.innerText = loader.note() || (is_silent(video) ? '🔇 this browser cannot play the sound of this film' + (has_vlc() ? ', try 🎞️' : '') : '');
+    note.innerText = loader.note() || sound_note();
     const is_music = !video.videoWidth;
     video.parentNode.classList.toggle('awake', video.paused || is_music || video.error); // the bar stays
 }
 
 // Browsers play a film without its sound when they cannot read it (AC-3, E-AC-3, DTS), and do not say so.
 // Only Firefox has mozHasAudio; the others count what they decoded, so after a second of film
-// shortcut: also true for a film that has no sound at all, the tracks of the film would tell
 function is_silent({ mozHasAudio, webkitAudioDecodedByteCount, played }) {
     const last = played.length - 1;
     return last >= 0 && played.end(last) - played.start(last) > 1 && (mozHasAudio === false || webkitAudioDecodedByteCount === 0);
+}
+
+var SOUND_NAMES = { A_AC3: 'AC-3', 'ac-3': 'AC-3', A_EAC3: 'E-AC-3', 'ec-3': 'E-AC-3', A_DTS: 'DTS', dtsc: 'DTS', A_TRUEHD: 'TrueHD' };
+
+// Gives what to say of a film that is silent. Its tracks are only read then, to know if it has a sound
+function sound_note_of(video, link) {
+    const cannot_play = (names) => '🔇 this browser cannot play the sound of this film' + names + (has_vlc() ? ', try 🎞️' : '');
+    const format = FORMATS[file_ext(link)];
+    let note;
+    return () => {
+        if (!is_silent(video)) { return ''; }
+        if (!note) {
+            note = cannot_play('');
+            if (format) {
+                format.sounds(range_reader(link)).then((sounds) => {
+                    const names = new Set((sounds || []).map((sound) => SOUND_NAMES[sound] || sound));
+                    if (sounds) { note = names.size ? cannot_play(' (' + [...names].join(', ') + ')') : '🔇 this film has no sound'; }
+                }).catch(log_failure(link));
+            }
+        }
+        return note;
+    };
 }
 
 function hide_bar_when_idle(screen) {

@@ -7,7 +7,8 @@ var VLC_LINK_SECONDS = 24 * 3600;
 var SUBTITLES_KEY = 'ngxp subtitles'; // localStorage, the name of the last ones chosen
 var SUBTITLES_FOLDER = /^sub(s|titles)?\/$/i, EXTRAS_FOLDER = /^extras?\/$/i;
 var ADDRESS_MAX = 7000; // nginx refuses more than 8 KB
-var MKV = { subtitles: mkv_subtitles, frame: mkv_frame, parts: mkv_parts }, MP4 = { subtitles: mp4_subtitles, frame: mp4_frame, parts: mp4_parts };
+var MKV = { subtitles: mkv_subtitles, sounds: mkv_sounds, frame: mkv_frame, parts: mkv_parts };
+var MP4 = { subtitles: mp4_subtitles, sounds: mp4_sounds, frame: mp4_frame, parts: mp4_parts };
 var FORMATS = { mkv: MKV, webm: MKV, mp4: MP4, m4v: MP4, mov: MP4 }; // the films that can be read here
 
 // on_choice gets the name of the subtitles, next(1) and next(-1) of what it returns choose others
@@ -312,6 +313,7 @@ function webm_text(cue) {
 // <format>_subtitles(read) gives the subtitle tracks of a film, in its order:
 //     { label, is_readable, lines: [{ start, end, read() }] }
 // read(at, size) gives a promise of that part of the film, read() one of { start, end, text or picture() }.
+// <format>_sounds(read) gives the format of each sound track, nothing when the film cannot be read
 
 // these take undefined, for an optional part that is not there
 function number_of(bytes) {
@@ -344,6 +346,7 @@ var MKV_ID = {
     cluster: 0x1F43B675, timestamp: 0xE7, simple_block: 0xA3, block_group: 0xA0, block: 0xA1, block_duration: 0x9B,
 };
 var MKV_VIDEO_TRACK = 1;
+var MKV_SOUND_TRACK = 2;
 var MKV_SUBTITLE_TRACK = 17;
 var MKV_DEFAULT_SCALE = 1e6; // nanoseconds
 var MKV_HEADER_MAX_BYTES = 12;
@@ -385,6 +388,13 @@ async function mkv_subtitles(read) {
         lines.forEach((line, i) => { line.end = line.end || (is_pictures && lines[i + 1] && lines[i + 1].start || line.start + MKV_DEFAULT_LINE_SECONDS); });
     }
     return tracks.map(({ label, lines }) => ({ label, lines, is_readable: lines.length > 0 }));
+}
+
+async function mkv_sounds(read) {
+    const index = await mkv_read_index(read);
+    return index && mkv_children(index.tracks, 'track')
+        .filter((entry) => mkv_uint(entry, 'track_type') == MKV_SOUND_TRACK)
+        .map((entry) => utf8(mkv_child(entry, 'codec')));
 }
 
 async function mkv_read_index(read) {
@@ -518,6 +528,13 @@ async function mp4_subtitles(read) {
             });
             return { label: track_label(mp4_language(mdhd), utf8(mp4_child(trak, 'udta', 'name')), id), lines, is_readable: lines.length > 0 };
         });
+}
+
+async function mp4_sounds(read) {
+    const moov = await mp4_read_moov(read);
+    return moov && mp4_children(moov, 'trak')
+        .filter((trak) => mp4_type(trak) == 'soun')
+        .map((trak) => utf8(mp4_child(trak, 'mdia', 'minf', 'stbl', 'stsd').subarray(12, 16)));
 }
 
 function mp4_type(trak) {
