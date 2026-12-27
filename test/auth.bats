@@ -450,7 +450,8 @@ EOF
     assert_equal "$(find "${TEST_DIR}"/test_runtime/uploads -type f -exec grep -l 'not mine' {} + | wc -l)" "$before"
     assert_equal "$(status_of "$(vlc_link root '' /vlc_dir/)")" 404 # no listing
     assert_equal "$(status_of "$(vlc_link root /vlc_dir /)")" 404
-    assert_equal "$(status_of -L "$(vlc_link root '' /vlc_dir)")" 401 # nginx sends to its listing, that needs the cookie
+    assert_equal "$(status_of "$(vlc_link root '' /vlc_dir)")" 301 # nginx sends to its listing,
+    assert_equal "$(status_of http://127.0.0.1:8085/vlc_dir/)" 401 # that needs the cookie
     rm -rf "${TEST_DIR}"/test_runtime/download/vlc_dir
 }
 @test "VLC link: a long address does not keep nginx busy" { # its regex tried each /~, for .3 s and then a 500
