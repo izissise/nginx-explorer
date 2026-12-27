@@ -30,6 +30,8 @@ function remote_tests() {
                 'intent://192.168.1.2:8080/S%C3%A9ries/A%20%231%3B.mkv#Intent;scheme=http;package=org.videolan.vlc;type=video/*;end');
             assert.equal(decodeURIComponent(vlc_link(film, { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' }).split(',').slice(1).join()), '#EXTM3U\n#EXTINF:-1,A #1;.mkv\n' + film.href + '\n');
             assert.ok(decodeURIComponent(vlc_link(film, { userAgent: '' }, ['A & é.srt', 'Subs/A/2_English.srt'])).endsWith('/A%20%231%3B.mkv?srt=A%20%26%20%C3%A9.srt&srt=Subs/A/2_English.srt\n'), 'for the add-on of VLC');
+            const long = decodeURIComponent(vlc_link(film, { userAgent: '' }, Array(100).fill('Subs/' + 'x'.repeat(200) + '.srt'))).split('\n')[2];
+            assert.ok(long.startsWith(film.href + '?srt=Subs/x') && long.endsWith('x.srt') && long.length > 6700 && long.length <= 7000, 'nginx refuses a longer one');
         });
 
         QUnit.test('signed_path', function(assert) {

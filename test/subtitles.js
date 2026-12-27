@@ -93,6 +93,14 @@ function subtitles_tests() {
             assert.equal(await first('French', 'Spanish 2'), 'Spanish 2,French,English', 'the last chosen');
             assert.equal(await first('French', 'fre SDH'), 'French,English,Portuguese', 'it was in another film');
         });
+        QUnit.test('subtitle_files, in Extras/', async function(assert) {
+            const files = ['a.mp4', 'b.mp4', 'Extras/'], subs = (path) => ({ [path]: ['a/', 'b/'], [path + 'a/']: ['10_French.srt', '2_English.srt'], [path + 'b/']: ['2_English.srt'] });
+            const deep = { 'Extras/': ['Making of/', 'Private/', 'The.Show %.S01/', 'a.txt'], 'Extras/Making%20of/': ['film.mp4'], 'Extras/The.Show%20%25.S01/': ['RARBG.txt', 'Subs/'], ...subs('Extras/The.Show%20%25.S01/Subs/') };
+            assert.deepEqual(await found_in('a.mp4', files, deep, 'French'), ['French=Extras/The.Show %.S01/Subs/a/10_French.srt', 'English=Extras/The.Show %.S01/Subs/a/2_English.srt'], 'in its folder; Private/ cannot be read');
+            assert.deepEqual(await found_in('b.mp4', files, { 'Extras/': ['Subs/', 'x/'], ...subs('Extras/Subs/') }), ['English=Extras/Subs/b/2_English.srt']);
+            assert.deepEqual(await found_in('b.mp4', files, { 'Extras/': ['x.mp4'] }), []);
+            assert.deepEqual(await found_in('b.mp4', files, {}), []);
+        });
         QUnit.test('subtitle_files, the other places', async function(assert) {
             const subs = { 'subs/': ['English.srt', 'a.fr.srt', 'a.nfo'] };
             assert.deepEqual(await found_in('a.mkv', ['a.mkv', 'a.srt', 'subs/', 'a.txt'], subs), ['srt=a.srt', 'fr.srt=subs/a.fr.srt', 'English=subs/English.srt'], 'one film');

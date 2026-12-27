@@ -5,7 +5,8 @@ var PLACE_KEY = 'ngxp place '; // localStorage, one for each film that was not s
 var PLACE_EVERY_SECONDS = 5;
 var VLC_LINK_SECONDS = 24 * 3600;
 var SUBTITLES_KEY = 'ngxp subtitles'; // localStorage, the name of the last ones chosen
-var SUBTITLES_FOLDER = /^sub(s|titles)?\/$/i;
+var SUBTITLES_FOLDER = /^sub(s|titles)?\/$/i, EXTRAS_FOLDER = /^extras?\/$/i;
+var ADDRESS_MAX = 7000; // nginx refuses more than 8 KB
 var MKV = { subtitles: mkv_subtitles, frame: mkv_frame, parts: mkv_parts }, MP4 = { subtitles: mp4_subtitles, frame: mp4_frame, parts: mp4_parts };
 var FORMATS = { mkv: MKV, webm: MKV, mp4: MP4, m4v: MP4, mov: MP4 }; // the films that can be read here
 
@@ -79,10 +80,10 @@ function md5(text) {
 
 function vlc_link({ href, host, pathname, protocol }, { userAgent }, subtitles = []) {
     if (userAgent.includes('Android')) { return `intent://${host}${pathname}#Intent;scheme=${protocol.slice(0, -1)};package=org.videolan.vlc;type=video/*;end`; }
-    // a playlist, a computer opens it with VLC. The subtitles are for an add-on of VLC, nginx ignores them and refuses an address over 8 KB
+    // a playlist, a computer opens it with VLC. The subtitles are for an add-on of VLC, nginx ignores them
     const name = decodeURIComponent(pathname.split('/').pop()).replace(/\s+/g, ' ');
-    const query = subtitles.slice(0, 40).map((file, i) => (i ? '&' : '?') + 'srt=' + encode_path(file)).join('');
-    return 'data:audio/x-mpegurl,' + encodeURIComponent(`#EXTM3U\n#EXTINF:-1,${name}\n${href}${query}\n`);
+    const address = subtitles.map((file, i) => (i ? '&' : '?') + 'srt=' + encode_path(file)).reduce((all, one) => (all + one).length > ADDRESS_MAX ? all : all + one, href);
+    return 'data:audio/x-mpegurl,' + encodeURIComponent(`#EXTM3U\n#EXTINF:-1,${name}\n${address}\n`);
 }
 
 // next(1) goes through the subtitles read here (.srt files, then inside the film), then the
@@ -192,29 +193,49 @@ function range_reader(link) {
 // [{ file, label }]
 async function subtitle_files(film) {
     const files = [...dom('#ftbody tr')].map((tr) => tr.cells[0].dataset.sort);
-    return [...srt_files_of(film, files), ...(await srt_files_in_folder(film, files).catch(log_failure('subtitles')) || [])];
+    return [...srt_files_of(film, files), ...(await srt_files_in_folders(film, files).catch(log_failure('subtitles')) || [])];
+}
+
+async function srt_files_in_folders(film, files) {
+    const is_only_film = files.filter((file) => FILM_EXTENSIONS.includes(file_ext(file))).length == 1;
+    const found = await in_each(await subtitle_folders(files), (folder) => srt_files_in_folder(film, folder, is_only_film));
+    for (const wanted of [browser_language(), localStorage.getItem(SUBTITLES_KEY)]) { // the first one is shown: the last chosen, or else the language of the browser
+        const at = found.findIndex(({ label }) => label == wanted);
+        if (at > 0) { found.unshift(...found.splice(at, 1)); }
+    }
+    return found;
+}
+
+// Subs/, or else Extras/Subs/, or else Extras/release/Subs/
+async function subtitle_folders(files) {
+    const subs_of = (folder, names) => names.filter((name) => SUBTITLES_FOLDER.test(name)).map((name) => folder + name);
+    const next_to_film = subs_of('', files), extras = files.find((file) => EXTRAS_FOLDER.test(file));
+    if (next_to_film.length || !extras) { return next_to_film; }
+    const names = await list_files(extras), in_extras = subs_of(extras, names);
+    if (in_extras.length) { return in_extras; }
+    const folders = names.filter((name) => name.endsWith('/') && name != '../').map((name) => extras + name);
+    return in_each(folders, async (folder) => subs_of(folder, await list_files(folder)));
+}
+
+// what is found in all the folders, without the ones that cannot be read
+async function in_each(folders, find) {
+    return (await Promise.all(folders.map((folder) => find(folder).catch(log_failure(folder))))).flatMap((found) => found || []);
 }
 
 // Subs/film/2_English.srt, Subs/film.en.srt, or Subs/2_English.srt when there is only one film
-async function srt_files_in_folder(film, files) {
-    let folder = files.find((file) => SUBTITLES_FOLDER.test(file));
-    if (!folder) { return []; }
+async function srt_files_in_folder(film, folder, is_only_film) {
     let names = await list_files(folder);
     const own_folder = film.slice(0, film.lastIndexOf('.')) + '/', has_own_folder = names.includes(own_folder);
     if (has_own_folder) { names = await list_files(folder += own_folder); }
 
     const found = srt_files_of(film, names), count = {};
-    if (has_own_folder || files.filter((file) => FILM_EXTENSIONS.includes(file_ext(file))).length == 1) {
+    if (has_own_folder || is_only_film) {
         const others = names.filter((name) => file_ext(name) == 'srt' && !found.some(({ file }) => file == name));
         for (const file of others.sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))) {
             const language = file.slice(0, -'.srt'.length).replace(/^\d+[_. -]+/, '');
             count[language] = (count[language] || 0) + 1;
             found.push({ file, label: count[language] > 1 ? language + ' ' + count[language] : language });
         }
-    }
-    for (const wanted of [browser_language(), localStorage.getItem(SUBTITLES_KEY)]) { // the first one is shown: the last chosen, or else the language of the browser
-        const at = found.findIndex(({ label }) => label == wanted);
-        if (at > 0) { found.unshift(...found.splice(at, 1)); }
     }
     return found.map(({ file, label }) => ({ file: folder + file, label }));
 }
