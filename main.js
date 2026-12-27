@@ -404,7 +404,7 @@ function live_reload(files, versions) {
 function setup_auth_html() { // called if auth is needed
     var body = dom('body')[0];
     var logform = el('form', { id: 'auth_form' }, [
-        el('input', { name: 'username', type: 'text', placeholder: 'Username' }),
+        el('input', { name: 'username', type: 'text', placeholder: 'Username' }, [], { autocapitalize: 'none' }), // else a phone writes Bob for bob
         el('input', { name: 'password', type: 'password', placeholder: 'Password' }),
         el('input', { type: 'submit', value: 'Sign In' }),
     ], { 'class': 'form hide', 'onsubmit': 'auth_login(event);' });
