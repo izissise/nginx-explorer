@@ -42,8 +42,8 @@ function keep_place(video, key) {
 
 async function play_in_vlc(link) {
     const subtitles = navigator.userAgent.includes('Android') ? [] : await subtitle_files(link); // VLC on Android takes only files of the device
-    const film = new URL(encode_path(link), document.location.href), { user, 'vlc-key': key } = g_this_script.attributes;
-    if (key && key.value) { film.pathname = signed_path(film.pathname, user.value, key.value); }
+    const film = new URL(encode_path(link), document.location.href), key = await fetch('/___ngxp/vlc/key'); // refused without a login
+    if (key.ok) { film.pathname = signed_path(film.pathname, g_this_script.attributes.user.value, await key.text()); }
     const href = vlc_link(film, navigator, subtitles.map(({ file }) => file));
     el('a', { href, ...(href.startsWith('data:') ? { download: link + '.m3u' } : {}) }).click();
 }

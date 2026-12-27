@@ -111,3 +111,14 @@ setup() {
     cmp "${TEST_DIR}"/test_runtime/download_anon/download_anon1 "${TEST_DIR}"/test_runtime/test_anon_download1
     rm -f "${TEST_DIR}"/test_runtime/download_anon/download_anon1 "${TEST_DIR}"/test_runtime/test_anon_download1
 }
+@test "responds 401 on a VLC link of lan_anon: only being on the local network gives its access" {
+    local until=$(($(date +%s) + 60)) key md5
+    key=$(sed -n 's/^lan_anon lan_anon|\(.\{24\}\).*/\1/p' "${TEST_DIR}"/test_runtime/accessuri_anon.map)
+    md5=$(printf '%s' "$until $key" | openssl md5 -binary | base64 | tr '+/' '-_' | tr -d '=')
+    touch "${TEST_DIR}"/test_runtime/download_anon/vlc
+    for user in lan_anon LAN_ANON; do # nginx finds both in accessuri.map
+        run curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8087/___ngxp/vlc/$user/$until/$md5/~/vlc"
+        assert_output 401
+    done
+    rm -f "${TEST_DIR}"/test_runtime/download_anon/vlc
+}
