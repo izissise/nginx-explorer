@@ -213,14 +213,23 @@ function remote_tests() {
                 return { ret: is_allowed, msg: is_allowed ? files[path] : '' };
             };
             try {
-                assert.ok(install_on_tv('https://films.example'));
+                assert.ok(install_on_tv('https://films.example', 'data:icon'));
                 const { AppInfo, more } = JSON.parse(files['websdk/Appinfo.json']);
-                assert.deepEqual([more, ...AppInfo.map(({ Id, URL }) => Id + ' ' + URL)], [1, 'other undefined', 'nginx-explorer https://films.example/']);
+                assert.deepEqual([more, ...AppInfo.map(({ Id, URL, IconURL }) => [Id, URL, IconURL].join(' '))], [1, 'other  ', 'nginx-explorer https://films.example/ data:icon']);
                 is_allowed = false;
                 const before = files['websdk/Appinfo.json'];
-                assert.notOk(install_on_tv('https://films.example'));
+                assert.notOk(install_on_tv('https://films.example', 'data:icon'));
                 assert.equal(files['websdk/Appinfo.json'], before, 'not read, so not written');
             } finally { delete globalThis.HiUtils_createRequest; }
+        });
+
+        QUnit[document.body ? 'test' : 'skip']('app_icon', async function(assert) { // in a browser
+            const src = app_icon(), img = el('img', { src }), context = el('canvas', { width: 240, height: 240 }).getContext('2d');
+            await img.decode();
+            context.drawImage(img, 0, 0);
+            const color = (x, y) => context.getImageData(x, y, 1, 1).data.join();
+            assert.deepEqual([color(5, 5), color(150, 60), color(60, 180)], ['255,255,255,255', '0,179,71,255', '0,150,57,255'], 'the folder of the logo');
+            assert.ok(src.startsWith('data:image/png') && src.length < 10000, 'the TV keeps it 4 times in its list of apps: ' + src.length);
         });
 
         QUnit.test('format_time', function(assert) {

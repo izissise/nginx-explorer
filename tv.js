@@ -570,14 +570,28 @@ function setup_install() {
     const is_app = navigator.userAgent.includes('VIDAA');
     if (is_app || !('HiUtils_createRequest' in window)) { return; }
     dom('#menu')[0].prepend(el('input', { type: 'button', value: '🪤', title: 'install on this TV', onclick: ({ target }) => {
-        target.value = install_on_tv(document.location.origin) ? 'Installed: unplug the TV for 10 seconds, then look at the end of its apps' : 'This TV refuses';
+        target.value = install_on_tv(document.location.origin, app_icon()) ? 'Installed: unplug the TV for 10 seconds, then look at the end of its apps' : 'This TV refuses';
     } }));
 }
 
-function install_on_tv(site) {
+// The folder of logo.svg. The home screen of these TVs shows no SVG, so it is drawn as a .png
+function app_icon() {
+    const canvas = el('canvas', { width: 240, height: 240 }), context = canvas.getContext('2d');
+    const fill = (color, shape) => { context.fillStyle = color; context.fill(new Path2D(shape)); };
+    context.scale(2.4, 2.4);
+    fill('white', 'M0,0 H100 V100 H0 Z');
+    context.translate(10, 15); // in the middle
+    fill('#00b347', 'M6,22 C6,15 11,10 17,10 L36,10 L42,4 C44,1 47,0 51,0 L64,0 C70,0 74,5 74,11 L74,22 Z');
+    fill('#009639', 'M6,22 L74,22 L74,60 C74,66 70,70 64,70 L16,70 C10,70 6,66 6,60 Z');
+    Object.assign(context, { fillStyle: 'white', textAlign: 'center', font: "900 30px 'Arial Black', Arial, sans-serif" });
+    context.fillText('N', 40, 57);
+    return canvas.toDataURL();
+}
+
+function install_on_tv(site, icon) {
     const { ret, msg } = HiUtils_createRequest('fileRead', HISENSE_APPS);
     if (!ret) { return false; } // writing would remove the other apps
-    const Id = 'nginx-explorer', url = site + '/', icon = site + '/___ngxp/tv-icon.png';
+    const Id = 'nginx-explorer', url = site + '/';
     const app = {
         Id, AppName: Id, Title: Id, URL: url, StartCommand: url, IconURL: icon, Icon_96: icon, Image: icon, Thumb: icon,
         Type: 'Browser', StoreType: 'custom', InstallTime: new Date().toISOString().slice(0, 10), RunTimes: 0, PreInstall: false,
