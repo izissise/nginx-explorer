@@ -300,6 +300,14 @@ function remote_tests() {
                 assert.equal(at(), 'b.mkv', 'the end of the row');
                 assert.notOk(press('ArrowLeft', { altKey: true }), 'a shortcut of the browser');
                 assert.notOk(press('a'), 'not a key of the remote');
+                add_vlc_buttons(true);
+                press('1'); press('1', { repeat: true });
+                assert.deepEqual([vlc.splice(0), screen()], [has_vlc() ? ['b.mkv'] : [], undefined], '1: VLC, and not the player of the page');
+                focus_on(tiles().find((tile) => tile.dataset.link == 'dir/'));
+                press('1');
+                assert.deepEqual(vlc, [], 'not a film');
+                for (const button of dom('#ftbody b')) { button.remove(); }
+                focus_on(tiles()[1]);
 
                 press('Enter');
                 assert.ok(screen(), 'the film is open');
@@ -451,6 +459,7 @@ function remote_tests() {
             };
             const [user, password] = fields;
             assert.deepEqual(press(user, 'Enter'), [true, 1], 'OK opens the keyboard');
+            assert.deepEqual(press(password, '1'), [false, 0], 'a digit is for the text');
             user.value = 'me';
             assert.deepEqual(press(user, 'Enter'), [true, 1], 'no password yet');
             password.value = 'secret';

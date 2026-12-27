@@ -28,7 +28,8 @@ function toggle_tv() {
 function setup_tv() {
     // having no mouse is only a hint: the 🛋️ button stays, to leave these pages on a computer
     dom('#menu input[title="TV mode"]')[0].classList.toggle('hide', is_tv(navigator, true));
-    if (!is_tv_page()) { add_vlc_buttons(); return; }
+    add_vlc_buttons(is_tv_page());
+    if (!is_tv_page()) { return; }
 
     const { pathname } = document.location;
     document.documentElement.classList.add('tv');
@@ -98,7 +99,7 @@ var BUTTONS = {
     previous_film: ['ColorF2Yellow', 'MediaTrackPrevious', 'ChannelDown', 'PageDown'],
     next_film: ['ColorF3Blue', 'MediaTrackNext', 'ChannelUp', 'PageUp'],
 };
-var LISTING_KEYS = keys_for({ move: move_focus, back: leave_directory });
+var LISTING_KEYS = keys_for({ move: move_focus, back: leave_directory, vlc: tile_to_vlc });
 var remote_keys = LISTING_KEYS; // what each key does now, open_screen() changes it
 
 // { action: function } gives { key: function }
@@ -114,7 +115,7 @@ function on_remote_key(event) {
     const { target } = event, key = KEY_OF_CODE[event.keyCode] || event.key;
     if (event.altKey || event.ctrlKey || event.metaKey) { return; } // a shortcut of the browser
     const is_text = ['text', 'password'].includes(target.type);
-    if (is_text && ['ArrowLeft', 'ArrowRight', 'Backspace'].includes(key)) { return; } // for the text
+    if (is_text && (key.length == 1 || ['ArrowLeft', 'ArrowRight', 'Backspace'].includes(key))) { return; } // for the text
     if (is_text && key == 'Enter' && [...target.form.elements].some(({ value }) => !value)) {
         event.preventDefault(); // the form is not filled yet, do not send it
         open_keyboard(target);
@@ -352,12 +353,22 @@ function vlc_button(onclick = null) {
     return el('input', { type: 'button', value: '🎞️', title: 'play in VLC', onclick });
 }
 
-// in the normal list
-function add_vlc_buttons() {
+// On a TV page, only the selected tile shows it, and it is in the tile: the arrows do not stop on it
+function add_vlc_buttons(is_tv_page) {
     if (!has_vlc()) { return; }
     for (const tile of tiles().filter(is_playable)) {
-        tile.after(vlc_button(() => play_in_vlc(tile.dataset.link)));
+        const onclick = (event) => {
+            event.preventDefault();
+            event.stopPropagation(); // else the tile opens too
+            play_in_vlc(tile.dataset.link);
+        };
+        if (is_tv_page) { tile.append(el('b', { innerText: '1 🎞️', title: 'play in VLC', onclick })); } else { tile.after(vlc_button(onclick)); }
     }
+}
+
+function tile_to_vlc({ repeat }) {
+    const button = document.activeElement.querySelector('b');
+    if (button && !repeat) { button.click(); }
 }
 
 // shortcut: a Hisense TV plays files at 2x whatever is asked above 1x; it has all speeds with MediaSource, for films rewritten as fragmented mp4
