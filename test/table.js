@@ -22,6 +22,11 @@ function table_tests() {
             assert.equal(tbody.childNodes[1].childNodes[1].innerText, "4");
         });
 
+        QUnit.test('format_name: any name can be opened', function(assert) {
+            const href = (link) => format_name(link, link).childNodes[0].href;
+            assert.ok(href('Mission: 100% #1, what?/').endsWith('Mission%3A%20100%25%20%231%2C%20what%3F/'));
+        });
+
         QUnit.test('insert_accesses', function(assert) {
             var a = insert_accesses(["/"], "/");
             assert.equal(a, true);
@@ -39,6 +44,27 @@ function table_tests() {
             assert.equal(false, a);
             var a = insert_accesses(["/a", "/b/c"], "/");
             assert.equal('/a\n/b/c\n', a.innerText);
+        });
+    });
+
+    QUnit.module('live_reload', function() {
+        // the dev server gives these versions of a file, then stops; `next` is what the page would do a second later
+        const check = async (answers) => {
+            const { fetch, setTimeout, reload_page } = globalThis;
+            let reloads = 0, next;
+            globalThis.reload_page = () => { reloads++; };
+            globalThis.setTimeout = (callback, ms, ...args) => { next = () => callback(...args); };
+            globalThis.fetch = async () => { const tag = answers.shift(); if (!tag) { throw new Error('restarting'); } return { ok: true, headers: { get: () => tag } }; };
+            try {
+                for (next = () => live_reload(['main.js']); answers.length;) { await next(); }
+            } finally { Object.assign(globalThis, { fetch, setTimeout, reload_page }); }
+            return reloads;
+        };
+        QUnit.test('only when a file changes', async function(assert) {
+            assert.equal(await check(['a', 'a', 'a']), 0);
+            assert.equal(await check(['a', 'a', 'b', 'b']), 1);
+            assert.equal(await check(['a', undefined, 'a']), 0, 'the server restarted');
+            assert.equal(await check(['a', undefined, 'b']), 1, 'and with another file');
         });
     });
 }

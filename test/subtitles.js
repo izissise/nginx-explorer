@@ -1,4 +1,4 @@
-// The tests are in subtitles_tests(), called once main.js is loaded: in a browser
+// The tests are in subtitles_tests(), called once main.js and video.js are loaded: in a browser
 // by the bootstrap at the end of this file (qunit.html), without a browser by
 // test/qunit.bats (node). No server and no film needed: the films are built here.
 
@@ -39,6 +39,8 @@ function subtitles_tests() {
             assert.equal(decode_text(new Uint8Array([0xC3, 0xA9])), 'é', 'UTF-8');
             assert.equal(decode_text(new Uint8Array([0xEF, 0xBB, 0xBF, 0x61])), 'a', 'UTF-8 with a BOM');
             assert.equal(decode_text(new Uint8Array([0xE9, 0x9C])), 'éœ', 'windows-1252');
+            assert.equal(decode_text(new Uint8Array([0xFF, 0xFE, 0xE9, 0])), 'é', 'UTF-16');
+            assert.equal(decode_text(new Uint8Array([0xFE, 0xFF, 0, 0xE9])), 'é', 'UTF-16, the other way');
         });
 
         QUnit.test('ass_text', function(assert) {
@@ -51,7 +53,7 @@ function subtitles_tests() {
     // a server that has one answer, and remembers what it was asked
     const with_server = async (answer, use) => {
         const original = globalThis.fetch, asked = [];
-        globalThis.fetch = async (url, options) => { asked.push([url, options?.headers?.Range]); return answer; };
+        globalThis.fetch = async (url, options) => { asked.push([url, ((options || {}).headers || {}).Range]); return answer; };
         try { await use(asked); } finally { globalThis.fetch = original; }
     };
 
@@ -67,6 +69,36 @@ function subtitles_tests() {
                 await assert.rejects(range_reader('film.mkv')(0, 3), /no partial content \(200\)/);
                 await assert.rejects(answer.text(), 'the download was stopped');
             });
+        });
+        // folders: { address: its files }, the language of the browser, the last subtitles chosen
+        const found_in = async (film, files, folders, language = 'xx', chosen = '') => {
+            const real = { fetch: globalThis.fetch, dom: globalThis.dom, browser_language: globalThis.browser_language };
+            Object.assign(globalThis, {
+                dom: () => files.map((sort) => ({ cells: [{ dataset: { sort } }] })), browser_language: () => language,
+                fetch: async (url) => folders[url] ? new Response(['../', ...folders[url]].map((name) => `<a href="${name.split('/').map(encodeURIComponent).join('/')}">${name.slice(0, 9)}..&gt;</a>  21-May-2020 10:00  9\n`).join('')) : new Response('', { status: 404 }),
+            });
+            localStorage.setItem(SUBTITLES_KEY, chosen);
+            try { return (await subtitle_files(film)).map(({ file, label }) => label + '=' + file); } finally { Object.assign(globalThis, real); localStorage.removeItem(SUBTITLES_KEY); }
+        };
+        QUnit.test('subtitle_files, a folder for each film', async function(assert) {
+            const LANGUAGES = 'English Portuguese Arabic Czech Danish German Greek Spanish Spanish Finnish French Hebrew Hungarian Indonesian Italian Japanese Korean Bokmal Dutch Polish Portuguese Romanian Russian Swedish Thai Turkish Vietnamese Chinese Chinese'.split(' ');
+            const NAME = 'The.Circle.S01E10 #1', FOLDER = 'Subs/' + NAME + '/', files = [NAME + '.mp4', 'The.Circle.S01E11.mp4', 'Subs/'];
+            const folders = { 'Subs/': [NAME + '/', 'The.Circle.S01E11/'], 'Subs/The.Circle.S01E10%20%231/': LANGUAGES.map((name, i) => `${i + 2}_${name}.srt`).sort() }; // 10_ is before 2_, as nginx does
+            const found = await found_in(files[0], files, folders);
+            assert.equal(found.length, 29);
+            assert.equal(found[0], `English=${FOLDER}2_English.srt`);
+            assert.deepEqual([found[7], found[8], found[19], found[28]], [`Spanish=${FOLDER}9_Spanish.srt`, `Spanish 2=${FOLDER}10_Spanish.srt`, `Polish=${FOLDER}21_Polish.srt`, `Chinese 2=${FOLDER}30_Chinese.srt`]);
+            const first = async (...wanted) => (await found_in(files[0], files, folders, ...wanted)).slice(0, 3).map((one) => one.split('=')[0]).join();
+            assert.equal(await first('French'), 'French,English,Portuguese', 'the language of the browser');
+            assert.equal(await first('French', 'Spanish 2'), 'Spanish 2,French,English', 'the last chosen');
+            assert.equal(await first('French', 'fre SDH'), 'French,English,Portuguese', 'it was in another film');
+        });
+        QUnit.test('subtitle_files, the other places', async function(assert) {
+            const subs = { 'subs/': ['English.srt', 'a.fr.srt', 'a.nfo'] };
+            assert.deepEqual(await found_in('a.mkv', ['a.mkv', 'a.srt', 'subs/', 'a.txt'], subs), ['srt=a.srt', 'fr.srt=subs/a.fr.srt', 'English=subs/English.srt'], 'one film');
+            assert.deepEqual(await found_in('a.mkv', ['a.mkv', 'b.mkv', 'subs/'], subs), ['fr.srt=subs/a.fr.srt'], 'English.srt is of a or b');
+            assert.deepEqual(await found_in('a.mkv', ['a.mkv', 'a.srt', 'Subs/'], {}), ['srt=a.srt'], 'a folder that cannot be read');
+            assert.deepEqual(await found_in('a.mkv', ['a.mkv', 'Subs.srt', 'Submarine/'], {}), []);
         });
         QUnit.test('fetch_srt', (assert) => with_server(new Response('1\n00:00:01,000 --> 00:00:02,000\none'), async () => {
             assert.equal((await fetch_srt('film.srt'))[0].text, 'one');
@@ -84,10 +116,10 @@ function subtitles_tests() {
         return [...id.toString(16).match(/../g).map((byte) => parseInt(byte, 16)), 0x10, ...number(data.length).slice(1), ...data]; // size on 4 bytes
     };
     const optional = (id, value, to_bytes) => value === undefined ? [] : element(id, to_bytes(value));
-    const track = ({ id = 1, type = 17, codec = 'S_TEXT/UTF8', language, name, encoding }) => element(MKV_ID.track,
+    const track = ({ id = 1, type = 17, codec = 'S_TEXT/UTF8', language, name, encoding, header }) => element(MKV_ID.track,
         element(MKV_ID.track_number, id), element(MKV_ID.track_type, type), element(MKV_ID.codec, bytes_of(codec)),
         optional(MKV_ID.language, language, bytes_of), optional(MKV_ID.name, name, bytes_of),
-        encoding ? element(MKV_ID.encodings, element(MKV_ID.encoding, encoding)) : []);
+        optional(MKV_ID.codec_private, header, bytes_of), encoding ? element(MKV_ID.encodings, element(MKV_ID.encoding, encoding)) : []);
     const ZLIB = element(MKV_ID.compression, element(MKV_ID.compression_algorithm, 0));
 
     // Lines are in a cluster each, after something else; the index comes last, further than the first read
@@ -167,6 +199,22 @@ function subtitles_tests() {
             const [track] = await subtitles_of({ tracks: [{ encoding: ZLIB }], lines: [{ time: 1000, payload, duration: 500 }] });
             assert.equal(await texts_of(track), 'Été');
         });
+        QUnit.test('WebVTT', async function(assert) {
+            const tracks = await subtitles_of({ tracks: [{ id: 1, codec: 'D_WEBVTT/SUBTITLES' }, { id: 2, codec: 'S_TEXT/WEBVTT' }], lines: [
+                { id: 1, time: 1000, text: 'name\nline:0\nOne\ntwo', duration: 500 }, { id: 2, time: 1000, text: 'Three', duration: 500 }] });
+            assert.equal(await texts_of(tracks[0]), 'One\ntwo');
+            assert.equal(await texts_of(tracks[1]), 'Three');
+        });
+        QUnit.test('pictures, each one stays until the next', async function(assert) {
+            const [{ lines, is_readable }] = await subtitles_of({ tracks: [{ codec: 'S_HDMV/PGS' }],
+                lines: [{ time: 1000, payload: PGS }, { time: 9000, payload: [] }, { time: 30000, payload: PGS, duration: 2000, cue_duration: 2000 }] });
+            assert.ok(is_readable);
+            assert.equal(lines.map((line) => [line.start, line.end].join('-')).join(), '1-9,9-30,30-32');
+            const { start, end, text, picture } = await lines[0].read();
+            assert.equal([start, end, text].join(), '1,9,');
+            assert.equal(picture().parts.length, 2);
+            assert.equal((await lines[1].read()).picture().parts.length, 0, 'an empty one');
+        });
         QUnit.test('a line longer than the first read', async function(assert) {
             const text = 'x'.repeat(MKV_LINE_BYTES * 3);
             const [track] = await subtitles_of({ lines: [{ time: 1000, text, duration: 500 }] });
@@ -175,7 +223,7 @@ function subtitles_tests() {
         QUnit.test('tracks that cannot be read here are listed, not readable', async function(assert) {
             const [LZO, ENCRYPTED] = [element(MKV_ID.compression, element(MKV_ID.compression_algorithm, 2)), element(0x5035, 0)];
             const tracks = await subtitles_of({
-                tracks: [{ id: 1, codec: 'S_HDMV/PGS' }, { id: 2, encoding: LZO }, { id: 3, encoding: ENCRYPTED }, { id: 4 }, { id: 5 }],
+                tracks: [{ id: 1, codec: 'S_DVBSUB' }, { id: 2, encoding: LZO }, { id: 3, encoding: ENCRYPTED }, { id: 4 }, { id: 5 }],
                 lines: [1, 2, 3, 4, 5].map((id) => ({ id, time: 1000, text: 'a', duration: 500, has_place: id != 4 })),
             });
             assert.equal(tracks.map((track) => track.is_readable).join(), 'false,false,false,false,true');
@@ -196,6 +244,137 @@ function subtitles_tests() {
         });
         QUnit.test('a refused request is an error', (assert) =>
             assert.rejects(mkv_subtitles(async () => { throw new Error('401'); }), /401/));
+    });
+
+    /* A small .mp4 maker */
+
+    const short = (value) => number(value).slice(2);
+    const box = (name, ...content) => { const data = content.flat(Infinity); return [...number(data.length + 8), ...bytes_of(name), ...data]; };
+    const big_box = (name, ...content) => { const data = content.flat(Infinity); return [...number(1), ...bytes_of(name), ...number(0), ...number(data.length + 16), ...data]; };
+    const table = (name, ...values) => box(name, number(0), values.flat().map(number));
+    const tx3g = (text) => { const bytes = bytes_of(text); return [...short(bytes.length), ...bytes, ...(text ? box('styl', 0, 0) : [])]; };
+    const FRE = 6 << 10 | 18 << 5 | 5;
+
+    // samples: [duration in ms, bytes], `per_chunk` in each chunk; the index comes after the film
+    const mp4_film = (tracks) => {
+        const mdat = [], start = box('ftyp').length + 16;
+        const traks = tracks.map(({ id, type = 'sbtl', format = 'tx3g', language = 0, name, samples = [], per_chunk = [1], edits, chapters, wide }, i) => {
+            const offsets = [], sizes = samples.map(([, bytes]) => bytes.length);
+            for (let at = 0, chunk = 0; at < samples.length; chunk++) {
+                mdat.push(0xAA); // something else between the chunks
+                offsets.push(start + mdat.length);
+                for (const end = at + (per_chunk[chunk] || per_chunk[per_chunk.length - 1]); at < end && at < samples.length; at++) { mdat.push(...samples[at][1]); }
+            }
+            const is_same = new Set(sizes).size == 1;
+            return box('trak',
+                box('tkhd', number(0), number(0), number(0), number(id || i + 1)),
+                chapters ? box('tref', box('chap', number(chapters))) : [],
+                edits ? box('edts', table('elst', edits.length, edits.flatMap((edit) => [...edit, 0x10000]))) : [],
+                box('mdia', box('mdhd', number(0), number(0), number(0), number(1000), number(0), short(language)), box('hdlr', number(0), number(0), bytes_of(type)),
+                    box('minf', box('stbl',
+                        box('stsd', number(0), number(1), number(16), bytes_of(format)),
+                        table('stts', samples.length, samples.flatMap(([duration]) => [1, duration])),
+                        table('stsc', per_chunk.length, per_chunk.flatMap((count, chunk) => [chunk + 1, count, 1])),
+                        table('stsz', is_same ? [sizes[0], sizes.length] : [0, sizes.length, ...sizes]),
+                        table(wide ? 'co64' : 'stco', offsets.length, wide ? offsets.flatMap((at) => [0, at]) : offsets)))),
+                name ? box('udta', box('name', bytes_of(name))) : []);
+        });
+        return new Uint8Array([box('ftyp'), big_box('mdat', mdat), box('moov', box('mvhd', number(0), number(0), number(0), number(600)), traks)].flat(Infinity));
+    };
+    const reader_of = (bytes) => async (at, size) => bytes.subarray(at, at + size);
+    const mp4_lines = async (track) => (await Promise.all(track.lines.map((line) => line.read()))).map((line) => [line.start, line.end, line.text].join(' ')).join('|');
+
+    QUnit.module('mp4_subtitles', function() {
+        const samples = [[1000, tx3g('')], [1500, tx3g('Été')], [500, tx3g('')], [2000, tx3g('Hiver, {\\an8}deux\nlignes')]];
+        const EXPECTED = '1 2.5 Été|3 5 Hiver, deux\nlignes';
+        QUnit.test('tracks among others, names', async function(assert) {
+            const tracks = await mp4_subtitles(reader_of(mp4_film([{ type: 'vide', format: 'avc1' }, { type: 'soun', format: 'mp4a' },
+                { language: FRE, samples }, { language: 0x55C4, name: 'SDH', samples: [[1000, tx3g('a')]] }, { type: 'text', format: 'text', samples }])));
+            assert.equal(tracks.map((track) => track.label).join(), 'fre,SDH,track 5');
+            assert.equal(await mp4_lines(tracks[0]), EXPECTED);
+            assert.equal(await mp4_lines(tracks[1]), '0 1 a');
+            assert.equal(await mp4_lines(tracks[2]), EXPECTED);
+        });
+        QUnit.test('lines grouped in chunks, big offsets', async function(assert) {
+            for (const per_chunk of [[4], [2], [1, 2, 1], [1, 3]]) {
+                const [track] = await mp4_subtitles(reader_of(mp4_film([{ samples, per_chunk, wide: true }])));
+                assert.equal(await mp4_lines(track), EXPECTED, per_chunk.join());
+            }
+        });
+        QUnit.test('all lines of the same size', async function(assert) {
+            const [track] = await mp4_subtitles(reader_of(mp4_film([{ samples: ['a', 'b', 'c'].map((text) => [1000, tx3g(text)]), per_chunk: [2] }])));
+            assert.equal(await mp4_lines(track), '0 1 a|1 2 b|2 3 c');
+        });
+        QUnit.test('a track that starts late, or skips its start', async function(assert) {
+            const late = async (edits) => mp4_lines((await mp4_subtitles(reader_of(mp4_film([{ samples: [[2000, tx3g('a')]], edits }]))))[0]);
+            assert.equal(await late([[6000, 0xFFFFFFFF], [1200, 0]]), '10 12 a');
+            assert.equal(await late([[1200, 500]]), '-0.5 1.5 a');
+        });
+        QUnit.test('chapters are not subtitles', async function(assert) {
+            const tracks = await mp4_subtitles(reader_of(mp4_film([{ type: 'vide', chapters: 2 }, { type: 'text', format: 'text', samples }, { samples }])));
+            assert.equal(tracks.map((track) => track.label).join(), 'track 3');
+        });
+        QUnit.test('WebVTT', async function(assert) {
+            const cue = (text) => box('vttc', box('iden', 0x31), box('payl', bytes_of(text)));
+            const [track] = await mp4_subtitles(reader_of(mp4_film([{ type: 'text', format: 'wvtt', samples: [[1000, [...cue('One'), ...cue('Two')]], [1000, box('vtte')]] }])));
+            assert.equal(await mp4_lines(track), '0 1 One\nTwo|1 2 ');
+        });
+        QUnit.test('tracks that cannot be read here are listed, not readable', async function(assert) {
+            const tracks = await mp4_subtitles(reader_of(mp4_film([{ type: 'subp', format: 'mp4s', samples }, { type: 'clcp', format: 'c608', samples }, {}, { samples }])));
+            assert.equal(tracks.map((track) => track.is_readable).join(), 'false,false,false,true');
+        });
+        QUnit.test('not a film, or no index', async function(assert) {
+            for (const bytes of [[], new Array(99).fill(0), new Array(99).fill(0xFF), bytes_of('<html>login</html>'), [...box('ftyp'), ...number(0), ...bytes_of('mdat'), 1, 2, 3]]) {
+                assert.equal((await mp4_subtitles(reader_of(new Uint8Array(bytes)))).length, 0);
+            }
+        });
+        QUnit.test('does not read the film', async function(assert) {
+            const film = mp4_film([{ samples: [[1000, new Array(9999).fill(0)], [1000, tx3g('a')]] }]), read = reader_of(film);
+            let asked = 0;
+            await mp4_subtitles((at, size) => { asked += size; return read(at, size); });
+            assert.ok(asked < 1000, String(asked));
+        });
+    });
+
+    /* Pictures */
+
+    const segment = (type, ...content) => { const data = content.flat(Infinity); return [type, ...short(data.length), ...data]; };
+    const pgs_screen = (...objects) => segment(0x16, short(1920), short(1080), 0x10, 0, 0, 0x80, 0, 0, objects.length, objects.map(([id, x, y]) => [short(id), 0, 0, short(x), short(y)]));
+    const pgs_palette = segment(0x14, 0, 0, [1, 235, 128, 128, 255], [2, 16, 128, 128, 128]); // white, half black
+    const pgs_object = (id, width, height, runs) => segment(0x15, short(id), 0, 0xC0, 0, short(runs.length + 4), short(width), short(height), runs);
+    const PGS = [pgs_screen([0, 10, 20], [1, 30, 40]), pgs_palette, pgs_object(0, 3, 2, [1, 0, 2, 0, 0, 2, 0, 0x82, 1, 0, 0]), pgs_object(1, 1, 1, [1]), segment(0x80)].flat();
+    const [WHITE, SHADE, NONE] = ['255,255,255,255', '0,0,0,128', '0,0,0,0'];
+    const pixels_of = ({ pixels }) => [...pixels].map((pixel) => [...new Uint8Array(Uint32Array.of(pixel).buffer)].join());
+
+    QUnit.module('pictures', function() {
+        QUnit.test('pgs_picture', function(assert) {
+            const { width, height, parts } = pgs_picture(new Uint8Array(PGS));
+            assert.equal([width, height].join(), '1920,1080');
+            assert.equal(parts.map(({ x, y, width, height }) => [x, y, width, height].join()).join('|'), '10,20,3,2|30,40,1,1');
+            assert.deepEqual(pixels_of(parts[0]), [WHITE, NONE, NONE, SHADE, WHITE, WHITE]);
+        });
+        QUnit.test('pgs_picture, long runs, cut in two', function(assert) {
+            const runs = [0, 0x41, 0x2C, 0, 0xC1, 0x2C, 1]; // 300 of nothing, 300 white
+            const cut = [segment(0x15, short(0), 0, 0x80, 0, short(11), short(300), short(2), runs.slice(0, 4)), segment(0x15, short(0), 0, 0x40, runs.slice(4))].flat();
+            const pixels = pixels_of(pgs_picture(new Uint8Array([...pgs_screen([0, 0, 0]), ...pgs_palette, ...cut])).parts[0]);
+            assert.equal(pixels.length, 600);
+            assert.equal([pixels[299], pixels[300], pixels[599]].join('|'), [NONE, WHITE, WHITE].join('|'));
+        });
+        QUnit.test('pgs_picture, nothing to show', function(assert) {
+            assert.equal(pgs_picture(new Uint8Array([...pgs_screen(), ...segment(0x80)])).parts.length, 0);
+            assert.equal(pgs_picture(new Uint8Array(pgs_screen([7, 0, 0]))).parts.length, 0, 'a part of an earlier picture');
+        });
+        QUnit.test('vobsub_picture', function(assert) {
+            // 5x3 at 16,32. even lines: 2 of color 1 then color 2 to the end, 5 of color 3; odd: color 0 to the end
+            const lines = [0x90, 0x00, 0x20, 0x17], odd = [0x00, 0x00]; // 9: 2x1, 0002: rest of 2, 0; 17: 5x3
+            const commands = [0, 0, 0, 0, 1, 3, 0x32, 0x10, 4, 0xF8, 0xF0, 5, 0x01, 0x00, 0x14, 0x02, 0x00, 0x22, 6, 0, 4, 0, 8, 0xFF];
+            const packet = new Uint8Array([...short(10 + commands.length), ...short(10), ...lines, ...odd, ...commands]);
+            const header = 'size: 720x576\npalette: 000000, ffffff, 0000ff, 102030, 0, 0';
+            const { width, height, is_stretched, parts: [part] } = vobsub_picture(packet, header);
+            assert.equal([width, height, is_stretched, part.x, part.y, part.width, part.height].join(), '720,576,true,16,32,5,3');
+            const [ONE, TWO, THREE] = ['255,255,255,255', '0,0,255,136', '16,32,48,255'];
+            assert.deepEqual(pixels_of(part), [ONE, ONE, TWO, TWO, TWO, NONE, NONE, NONE, NONE, NONE, THREE, THREE, THREE, THREE, THREE]);
+        });
     });
 
     /* A <video> with just what the player uses */
@@ -224,7 +403,30 @@ function subtitles_tests() {
     const text_line = (start, text = String(start)) => ({ start, end: start + 2, text });
     const film_line = (start, read = async () => text_line(start)) => ({ start, end: start + 2, read });
     const inside = (label, lines = [], is_readable = true) => ({ label, lines, is_readable });
-    globalThis.VTTCue ??= class { constructor(start, end, text) { Object.assign(this, { startTime: start, endTime: end, text }); } };
+    globalThis.VTTCue = globalThis.VTTCue || class { constructor(start, end, text) { Object.assign(this, { startTime: start, endTime: end, text }); } };
+
+    QUnit.test('keep_place: a film starts where it was left', function(assert) {
+        const KEY = PLACE_KEY + 'test', kept = () => Number(localStorage.getItem(KEY));
+        const opened = () => { const video = Object.assign(fake_video(), { duration: 1000, seeking: false }); keep_place(video, KEY); video.send('loadedmetadata'); return video; };
+        const play_to = (video, time) => { video.currentTime = time; video.send('timeupdate'); return kept(); };
+        const video = opened();
+        assert.equal(video.currentTime, 0, 'the first time');
+        assert.deepEqual([10, 100, 102, 106].map((time) => play_to(video, time)), [0, 100, 100, 106], 'not for the very start, and not all the time');
+        video.duration = NaN;
+        assert.equal(play_to(video, 0), 106, 'the player is closed');
+        const again = opened();
+        assert.equal(again.currentTime, 106);
+        again.seeking = true;
+        assert.equal(play_to(again, 0), 106, 'not there yet');
+        again.seeking = false;
+        assert.equal(play_to(again, 0), 0, 'back to the start');
+        assert.deepEqual([500, 960].map((time) => play_to(again, time)), [500, 0], 'seen to its end');
+        assert.equal(localStorage.getItem(KEY), null, 'nothing stays');
+        const clip = Object.assign(opened(), { duration: 44 });
+        play_to(clip, 40);
+        clip.ended = true;
+        assert.equal(play_to(clip, 44), 0, 'a clip whose last part is short');
+    });
 
     QUnit.module('line_loader', function() {
         const loader_for = (lines) => {
@@ -265,40 +467,42 @@ function subtitles_tests() {
         });
     });
 
-    QUnit.module('subtitle_choice', function() {
+    QUnit.module('subtitle_choice', function(hooks) {
+        hooks.afterEach(() => localStorage.removeItem(SUBTITLES_KEY));
         const player_with = () => {
-            const video = fake_video(), button = {};
-            return { video, button, subtitles: subtitle_choice(video, button), press: () => { button.onclick(); return showing(video); } };
+            const video = fake_video(), names = [], pictures = [];
+            const subtitles = subtitle_choice(video, (picture) => pictures.push(picture), (name) => names.push(name));
+            return { video, names, pictures, subtitles, press: () => { subtitles.next(1); return showing(video); } };
         };
         QUnit.test('no subtitles at all', function(assert) {
-            const { button, press } = player_with();
-            assert.equal(button.value, '💬 -');
+            const { names, press } = player_with();
+            assert.equal(names.pop(), '-');
             assert.equal(press(), '');
-            assert.equal(button.value, '💬 -');
+            assert.equal(names.pop(), '-');
         });
-        QUnit.test('the button goes through all of them, one at a time', function(assert) {
-            const { video, button, subtitles, press } = player_with();
-            subtitles.add_file('srt', Promise.resolve([]));
-            subtitles.add_file('fr.srt', Promise.resolve([]));
+        QUnit.test('next() goes through all of them, one at a time', function(assert) {
+            const { video, names, subtitles, press } = player_with();
+            subtitles.add_file('srt', () => Promise.resolve([]));
+            subtitles.add_file('fr.srt', () => Promise.resolve([]));
             subtitles.set_inside([inside('jpn')]);
             assert.equal(showing(video), 'srt', 'the first one is on');
-            assert.equal(button.value, '💬 srt');
+            assert.equal(names.pop(), 'srt');
             assert.equal([press(), press(), press(), press()].join(), 'fr.srt,jpn,,srt');
         });
         QUnit.test('none stays none when others arrive or the film plays again', function(assert) {
-            const { video, button, subtitles, press } = player_with();
-            subtitles.add_file('srt', Promise.resolve([]));
+            const { video, names, subtitles, press } = player_with();
+            subtitles.add_file('srt', () => Promise.resolve([]));
             assert.equal(press(), '');
             subtitles.set_inside([inside('fre')]);
             video.add(fake_track('', 'eng'));
             video.send('playing');
             assert.equal(showing(video), '');
-            assert.equal(button.value, '💬 -');
+            assert.equal(names.pop(), '-');
         });
         QUnit.test('a choice stays when others arrive', function(assert) {
             const { video, subtitles, press } = player_with();
-            subtitles.add_file('srt', Promise.resolve([]));
-            subtitles.add_file('fr.srt', Promise.resolve([]));
+            subtitles.add_file('srt', () => Promise.resolve([]));
+            subtitles.add_file('fr.srt', () => Promise.resolve([]));
             press();
             subtitles.set_inside([inside('jpn')]);
             assert.equal(showing(video), 'fr.srt');
@@ -314,20 +518,48 @@ function subtitles_tests() {
         });
         QUnit.test('the ones of the browser see a change, a TV shows them otherwise', function(assert) {
             const { video, subtitles } = player_with(), modes = [];
-            subtitles.add_file('srt', Promise.resolve([]));
+            subtitles.add_file('srt', () => Promise.resolve([]));
             video.add(Object.defineProperty(fake_track('', 'fre'), 'mode', { set: (mode) => modes.push(mode) }));
             assert.equal(modes.join(), 'hidden,disabled');
         });
+        QUnit.test('pictures: shown with their line, gone with it or with the track', async function(assert) {
+            const { video, pictures, subtitles, press } = player_with();
+            let decoded = 0;
+            subtitles.set_inside([inside('pgs', [film_line(1, async () => ({ start: 1, end: 3, picture: () => { decoded++; return 'picture'; } }))])]);
+            await settled();
+            const [track] = video.textTracks;
+            assert.equal(decoded, 0, 'not before it is shown');
+            const shown = (cues) => { track.activeCues = cues; track.oncuechange(); return pictures[pictures.length - 1]; };
+            assert.equal(shown(track.cues), 'picture');
+            assert.equal(shown([]), undefined);
+            shown(track.cues);
+            press();
+            assert.equal(pictures[pictures.length - 1], undefined, 'no subtitles');
+        });
         QUnit.test('lines of a file', async function(assert) {
             const { video, subtitles } = player_with();
-            await subtitles.add_file('srt', Promise.resolve([text_line(1), text_line(5)]));
+            subtitles.add_file('srt', () => Promise.resolve([text_line(1), text_line(5)]));
+            await settled();
             assert.equal(video.textTracks[0].cues.map((cue) => cue.text).join(), '1,5');
+        });
+        QUnit.test('a file is read when it is chosen, once', async function(assert) {
+            const { video, subtitles, press } = player_with(), asked = [];
+            for (const name of ['English', 'French', 'Thai']) { subtitles.add_file(name, async () => { asked.push(name); return [text_line(1)]; }); }
+            video.send('timeupdate');
+            assert.equal(asked.join(), 'English');
+            press();
+            assert.equal(localStorage.getItem(SUBTITLES_KEY), 'French', 'for the next film');
+            press(); press(); press(); press();
+            await settled();
+            assert.equal(asked.join(), 'English,French,Thai');
+            assert.equal(video.textTracks[0].cues.length, 1);
         });
         QUnit.test('a file that fails does not stop the others', async function(assert) {
             const { video, subtitles, press } = player_with();
-            await subtitles.add_file('srt', Promise.reject(new Error('404')));
-            await subtitles.add_file('fr.srt', Promise.resolve([text_line(1)]));
+            subtitles.add_file('srt', () => Promise.reject(new Error('404')));
+            subtitles.add_file('fr.srt', () => Promise.resolve([text_line(1)]));
             assert.equal(press(), 'fr.srt');
+            await settled();
             assert.equal(video.textTracks[1].cues.length, 1);
         });
         QUnit.test('only the chosen track of the film is read, as it plays', async function(assert) {
@@ -349,5 +581,6 @@ function subtitles_tests() {
 }
 
 if (typeof window !== 'undefined') {
-    window.dyn_scripts[document.currentScript.src] = dynamic_script_load([base + 'main.js']).then(subtitles_tests);
+    window.dyn_scripts[document.currentScript.src] = dynamic_script_load([base + 'main.js'])
+    .then(() => dynamic_script_load([base + 'video.js'])).then(subtitles_tests);
 }

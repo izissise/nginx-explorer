@@ -21,14 +21,18 @@
 
 ## Why nginx-explorer?
 
-Most self-hosted file managers require a Python, Node, or PHP backend. nginx-explorer needs **only Nginx**. The entire application is one `.js` file, one `.css` file, and an Nginx config — no build step, no `npm install`, no app server.
+Most self-hosted file managers require a Python, Node, or PHP backend. nginx-explorer needs **only Nginx**. The entire application is three `.js` files, one `.css` file, and an Nginx config — no build step, no `npm install`, no app server.
 
 - **No backend code** — Nginx handles file serving, auth, and routing
 - **No JavaScript dependencies** — vanilla JS, runs in any browser
 - **LAN auto-login** — local network clients get access without credentials
 - **Multi-user with per-path ACL** — each user can be scoped to different directory trees
 - **Chunked uploads** — reliably transfer large files without timeouts
-- **Film player** — subtitles from `.srt` files next to the film (`film.srt`, `film.fr.srt`…) and from inside `.mkv` films
+- **Film player** — subtitles from `.srt` files next to the film (`film.srt`, `film.fr.srt`…) or in a `Subs/` folder (`Subs/film/2_English.srt`, `Subs/film.fr.srt`, or `Subs/2_English.srt` for a single film; starts with the last language chosen, or else the one of the browser), and from inside `.mkv`, `.webm`, `.mp4`, `.m4v` and `.mov` films: text (SRT, ASS/SSA, WebVTT, `mov_text`) and, in `.mkv`, pictures (Blu-ray PGS, DVD VobSub). They are chosen with the 💬 button of the player. A film starts again where it was left, on the same browser. 🎞️, in the list and in the player, or holding OK, opens the film in VLC (Android) or downloads a playlist for it (computers); VLC is not logged in, so only for films that need no login
+- **Previews** — in the media directories of the TV pages, a small frame of each film and a small copy of each photo replace their icons. The browser makes them once and keeps them, for what is on screen only, one at a time, with range requests: the index of a film and a single key frame (`.mkv`, `.webm`, `.mp4`, `.m4v`, `.mov`), the first 64 KB of a photo, where cameras and phones put a small copy. A big photo without one keeps its icon
+- **TV pages** — big tiles and a player for the arrows, OK and Back of a remote. Used by itself on a TV, the 🛋️ button shows them elsewhere, and leaves them. In a film, the colored buttons of the remote (or other ones, see `BUTTONS` in `tv.js`) are for its start, the previous subtitles, the previous and the next film. When the TV browser moves a cursor instead of sending the arrows (Hisense/VIDAA), each move selects the next tile; that browser always draws its cursor: 🪤 installs the site as an app of the TV, without cursor. These TVs make previews on https pages only, and not of H.265 films: the selected tile shows its film instead. When the network is too slow for a film, it waits until enough is loaded and says how long
+- **Subtitle files in VLC** — VLC does not take them from a web page. On a computer, 🎞️ names them in the address of the film (`film.mkv?srt=film.srt&srt=…`), for a VLC add-on that is not in this repository; without it the film plays without them. VLC on Android cannot, use the player of the page
+- **Photo viewer** — on the TV pages, with the name of the photo and what the camera wrote in it: date, camera, settings, and the location, a link to its map
 - **Smart media mode** — auto-detects photo galleries and TV episode directories and sorts accordingly
 - **Brute-force protection** — login rate-limited to 1 request/minute per IP via `limit_req`
 - **Hardened container** — runs with `--cap-drop=ALL`, read-only mounts, and a tmpfs temp dir
@@ -66,6 +70,8 @@ docker run --rm -it \
   -v "$NGXP/nginx-explorer.conf:/etc/nginx/conf.d/default.conf:ro" \
   -v "$NGXP/icons:/var/www/ngxp/icons:ro" \
   -v "$NGXP/main.js:/var/www/ngxp/main.js:ro" \
+  -v "$NGXP/video.js:/var/www/ngxp/video.js:ro" \
+  -v "$NGXP/tv.js:/var/www/ngxp/tv.js:ro" \
   -v "$NGXP/main.css:/var/www/ngxp/main.css:ro" \
   -v "$NGXP/basic.htpasswd:/opt/ngxp/basic.htpasswd:ro" \
   -v "$NGXP/accessuri.map:/opt/ngxp/accessuri.map:ro" \
@@ -177,6 +183,8 @@ Run a single test by name:
 ```bash
 ./test/bats/bin/bats test/auth.bats --filter "login success"
 ```
+
+On the dev server the page reloads by itself when `main.js`, `video.js`, `tv.js` or `main.css` changes.
 
 Frontend unit tests (QUnit) are available at `http://localhost:8080/___ngxp/qunit.html` when the dev server is running.
 

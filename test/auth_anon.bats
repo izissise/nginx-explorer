@@ -95,6 +95,16 @@ setup() {
     assert_line '401'
     rm -f "${TEST_DIR}"/test_runtime/test_anon_listing2
 }
+@test "listing loads scripts that are served" {
+    run curl -f -s http://127.0.0.1:8087/
+    assert_output --partial "src='/___ngxp/main.js'></script><script src='/___ngxp/video.js'></script><script src='/___ngxp/tv.js'></script>"
+    curl -f -s -o /dev/null http://127.0.0.1:8087/___ngxp/main.js
+    curl -f -s -o /dev/null http://127.0.0.1:8087/___ngxp/video.js
+    curl -f -s -o /dev/null http://127.0.0.1:8087/___ngxp/tv.js
+    run curl -f -s -I http://127.0.0.1:8087/___ngxp/main.js
+    assert_line --partial 'Cache-Control: no-cache' # else an update gives the new ones with an old one
+    assert_line --partial 'X-Content-Type-Options: nosniff'
+}
 @test "download file (simple)" {
     head -c 1048576 < /dev/urandom > "${TEST_DIR}"/test_runtime/download_anon/download_anon1
     curl -s -o "${TEST_DIR}"/test_runtime/test_anon_download1 -w "%{http_code}\n" -X GET http://127.0.0.1:8087/download_anon1
