@@ -430,7 +430,7 @@ EOF
     rm -rf "${TEST_DIR}"/test_runtime/download/{vlc6,nested/vlc6}
 }
 @test "VLC link: only reads files, even for who can do all" {
-    local user link method before; before=$(find "${TEST_DIR}"/test_runtime/uploads -type f -exec grep -l 'not mine' {} + | wc -l)
+    local user link tail method before; before=$(find "${TEST_DIR}"/test_runtime/uploads -type f -exec grep -l 'not mine' {} + | wc -l)
     mkdir -p "${TEST_DIR}"/test_runtime/download/vlc_dir
     touch "${TEST_DIR}"/test_runtime/download/vlc_dir/a
     for user in root upload; do
@@ -438,6 +438,11 @@ EOF
             assert_equal "$link $(status_of --data 'not mine' "$link")" "$link 404"
             assert_equal "$link $(status_of "$link")" "$link 404"
         done
+    done
+    link=$(vlc_link root '' /vlc_dir/a)
+    assert_equal "$(status_of "$link")" 200
+    for tail in //~/___ngxp/upload/x /~//___ngxp/upload/x /~/./___ngx%70/upload/x /%7e/%5f__ngxp%2fupload/x /x/../~/___ngxp/vlc/key /~/vlc_dir/../___ngxp/vlc/key; do # the same ones, in disguise
+        assert_equal "$tail $(status_of --data 'not mine' "${link%/~/*}$tail")" "$tail 404"
     done
     for method in POST PUT DELETE; do
         assert_equal "$method $(status_of -X $method --data 'not mine' "$(vlc_link root /vlc_dir /a)")" "$method 405"
@@ -447,6 +452,11 @@ EOF
     assert_equal "$(status_of "$(vlc_link root /vlc_dir /)")" 404
     assert_equal "$(status_of -L "$(vlc_link root '' /vlc_dir)")" 401 # nginx sends to its listing, that needs the cookie
     rm -rf "${TEST_DIR}"/test_runtime/download/vlc_dir
+}
+@test "VLC link: a long address does not keep nginx busy" { # its regex tried each /~, for .3 s and then a 500
+    local link many; link=http://127.0.0.1:8085/___ngxp/vlc/nested/1900000000/AAAAAAAAAAAAAAAAAAAAAA many=$(printf '/~%.0s' {1..3900})
+    assert_equal "$(status_of "$link$many/")" 404
+    assert_equal "$(status_of "$link$many/%0aa")" 401
 }
 @test "VLC link: a wrong one tells nothing about the user" {
     run curl -s http://127.0.0.1:8085/___ngxp/vlc/nested/1900000000/AAAAAAAAAAAAAAAAAAAAAA/a/~/b
