@@ -333,6 +333,16 @@ vlc_key() { sed -n "s/^$1 $1|\([0-9a-f]\{24\}\).*/\1/p" "${TEST_DIR}"/test_runti
 cookie_of() { sed -n "s/^$1 \(.*\);$/ngxp=\1/p" "${TEST_DIR}"/test_runtime/accessuri.map; } # as a login gives it, there is a limit of logins
 status_of() { curl -s -o /dev/null -w '%{http_code}' --path-as-is "$@"; }
 
+@test "page: says nothing from a cookie that is not checked" { # another site of the same host can write one, with a script in it
+    local cookie
+    for cookie in "x'></script><script>alert(1)</script>|a" "x' onload='alert(1)|a" "nested|bad" "$(cookie_of nested | sed 's/^ngxp=//;s/|/|0/')"; do
+        run curl -s --cookie "ngxp=$cookie" http://127.0.0.1:8085/
+        assert_output --regexp " user='(lan|wan)_anon' accesses='' .*<noscript>user='(lan|wan)_anon' accesses='' - 401</noscript>"
+        refute_output --regexp "alert|nested"
+    done
+    run curl -s --cookie "$(cookie_of nested)" http://127.0.0.1:8085/ # a good one
+    assert_output --regexp " user='nested' accesses='/nested[^']*' "
+}
 @test "VLC link: reads the files of its folder, without a cookie" {
     local folder='/nested/Séries #1? 100%25+;'
     mkdir -p "${TEST_DIR}/test_runtime/download${folder}/Subs"
