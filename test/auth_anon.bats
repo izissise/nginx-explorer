@@ -108,6 +108,17 @@ setup() {
     assert_line --partial 'Cache-Control: no-cache' # else an update gives the new ones with an old one
     assert_line --partial 'X-Content-Type-Options: nosniff'
 }
+@test "only the video.js of the app can be a service worker for the whole site, not one among the files" {
+    run curl -f -s -I http://127.0.0.1:8087/___ngxp/video.js
+    assert_line --regexp '^Service-Worker-Allowed: /.?$'
+    touch "${TEST_DIR}"/test_runtime/download_anon/video.js
+    for path in video.js ___ngxp/main.js ''; do
+        run curl -f -s -I "http://127.0.0.1:8087/$path"
+        assert_line --partial '200 OK'
+        refute_line --partial 'Service-Worker-Allowed'
+    done
+    rm -f "${TEST_DIR}"/test_runtime/download_anon/video.js
+}
 @test "download file (simple)" {
     head -c 1048576 < /dev/urandom > "${TEST_DIR}"/test_runtime/download_anon/download_anon1
     curl -s -o "${TEST_DIR}"/test_runtime/test_anon_download1 -w "%{http_code}\n" -X GET http://127.0.0.1:8087/download_anon1

@@ -85,6 +85,29 @@ JS
     assert_failure 1
 }
 
+@test "video.js alone is the worker that changes films, and nothing else" {
+    run "$driver" run --rm -i --user="$(id -u):$(id -g)" --userns=keep-id --cap-drop=ALL -v "${ROOT_DIR}/video.js:/video.js:ro" node:alpine node - <<'JS'
+const assert = require('assert'), listeners = {}, asked = [], film = Buffer.from('a film of 3 tracks');
+const worker = {
+    URL, Response, TextEncoder, TextDecoder, Uint8Array, skipWaiting() {}, addEventListener(type, listener) { listeners[type] = listener; },
+    fetch: async (url, { headers: { Range } }) => { asked.push(Range); return new Response(film, { status: 206, headers: { 'Content-Range': 'bytes 0-17/18' } }); },
+};
+require('vm').runInNewContext(require('fs').readFileSync('/video.js', 'utf8'), worker); // without main.js
+const answer_to = (url, destination) => { let answer; listeners.fetch({ request: { url: 'https://a.b/' + url, destination, headers: new Headers({ Range: 'bytes=0-' }) }, respondWith(given) { answer = given; } }); return answer; };
+(async () => {
+    const CHANGE = '?change=' + encodeURIComponent('[[2,"FILM"]]');
+    for (const destination of ['document', 'iframe', 'script', '']) { assert.equal(answer_to('page.html' + CHANGE, destination), undefined, destination); }
+    assert.equal(answer_to('film.mkv', 'video'), undefined);
+    assert.deepEqual(asked, []);
+    const answer = await answer_to('film.mkv' + CHANGE, 'video');
+    assert.deepEqual([answer.status, await answer.text(), asked], [206, 'a FILM of 3 tracks', ['bytes=0-65535']]);
+    console.log('done');
+})();
+JS
+    assert_success
+    assert_line 'done'
+}
+
 @test "qunit: main.js, video.js and tv.js pass the QUnit tests of test/qunit.html in node" {
     # shellcheck disable=SC2086 # the list of test files
     run qunit $QUNIT_TESTS

@@ -5,6 +5,7 @@ var PLACE_KEY = 'ngxp place '; // localStorage, one for each film that was not s
 var PLACE_EVERY_SECONDS = 5;
 var VLC_LINK_SECONDS = 24 * 3600;
 var SUBTITLES_KEY = 'ngxp subtitles'; // localStorage, the name of the last ones chosen
+var SOUND_KEY = 'ngxp sound'; // localStorage, the last one chosen
 var SUBTITLES_FOLDER = /^sub(s|titles)?\/$/i, EXTRAS_FOLDER = /^extras?\/$/i;
 var ADDRESS_MAX = 7000; // nginx refuses more than 8 KB
 var MKV = { subtitles: mkv_subtitles, tracks: mkv_tracks, frame: mkv_frame, parts: mkv_parts };
@@ -149,6 +150,95 @@ function subtitle_choice(video, show_picture, on_choice) {
             show();
         },
     };
+}
+
+/* The sounds of a film. Safari and some TVs can change it (audioTracks). The other browsers play the first one that they find: so
+   the others are hidden from them, a few bytes that are changed when they arrive here. The file stays as it is.
+   That needs a service worker, so https: it is this file too, for the players only, and only once a sound was chosen.
+   shortcut: a TV whose player loads the film by itself, without audioTracks, stays on the first sound */
+
+// on_choice gets the name of the sound, when there is a choice
+function sound_choice(video, link, on_choice, { serviceWorker } = navigator) {
+    const format = FORMATS[file_ext(link)];
+    let sounds = [], chosen = 0;
+    let left; // where the film was, until it is there again
+    const native = () => video.audioTracks && video.audioTracks.length == sounds.length && [...video.audioTracks];
+    const choose = async (n) => {
+        chosen = n;
+        if (native()) {
+            native().forEach((track, i) => { track.enabled = i == n; });
+        } else {
+            await control_films(serviceWorker);
+            if (chosen != n) { return; } // another one since
+            const { currentTime, playbackRate, paused } = video;
+            left = left || { currentTime, playbackRate, paused };
+            const changes = sounds.map(({ show, hide }, i) => i == n ? show : hide);
+            video.querySelector('source').src = '{0}?change={1}'.format(encodeURIComponent(link), encodeURIComponent(JSON.stringify(changes)));
+            video.load();
+        }
+        on_choice(sounds[n].label);
+    };
+    const is_loaded = new Promise((resolve) => video.addEventListener('loadedmetadata', () => {
+        resolve();
+        if (!left) { return; }
+        const { paused, ...place } = left;
+        left = undefined;
+        Object.assign(video, place);
+        if (!paused) { video.play().catch(log_failure(link)); }
+    }));
+    Promise.all([format && format.tracks(range_reader(link)), is_loaded]).then(([tracks]) => {
+        sounds = (tracks || []).filter(({ type }) => type == 'sound').map((track, i) => ({ ...track, label: sound_label(track, i + 1) }));
+        if (sounds.length < 2 || !native() && !serviceWorker) { sounds = []; return undefined; }
+        on_choice(sounds[0].label);
+        const last = sounds.findIndex(({ label }) => label == localStorage.getItem(SOUND_KEY));
+        return last > 0 && choose(last);
+    }).catch(log_failure(link));
+    return {
+        next() {
+            if (!sounds.length) { return; }
+            choose((chosen + 1) % sounds.length).catch(log_failure(link));
+            keep(SOUND_KEY, sounds[chosen].label);
+        },
+    };
+}
+
+function sound_label({ language, name, codec, channels }, number) {
+    return track_label(short_language({ language }).toUpperCase(), name || (CODEC_NAMES[codec] || codec) + (CHANNELS[channels] || ''), number);
+}
+
+async function control_films(serviceWorker) {
+    if (serviceWorker.controller) { return; }
+    const is_controlled = new Promise((resolve) => serviceWorker.addEventListener('controllerchange', resolve, { once: true }));
+    await serviceWorker.register('/___ngxp/video.js', { scope: '/' });
+    (await serviceWorker.ready).active.postMessage('control this page'); // a new one does not, nor does any after a forced reload
+    await is_controlled;
+}
+
+var CHANGED_BLOCK = 65536; // Chrome keeps films by blocks: a part that ends in the middle of one is an error
+
+// Only for a player: an address with other bytes must not make a page. All parts of the film are new answers: Chrome refuses a mix
+async function changed_film({ url, headers }, read = fetch) {
+    const changes = JSON.parse(new URL(url).searchParams.get('change')), places = changes.map(([at]) => at);
+    const [start = 0, last = Infinity] = ((headers.get('Range') || '').match(/\d+/g) || []).map(Number);
+    const block_of = (at) => Math.floor(at / CHANGED_BLOCK) * CHANGED_BLOCK;
+    const from = block_of(Math.min(...places)), to = block_of(Math.max(...places) + 3) + CHANGED_BLOCK; // a change has 4 bytes at most
+    const end = Math.min(last, start < from ? from - 1 : start < to ? to - 1 : Infinity); // the browser asks for the next part
+    const answer = await read(url, { headers: { Range: `bytes=${start}-${end < Infinity ? end : ''}` } }), { status } = answer;
+    let { body } = answer;
+    if (status == 206 && start >= from && start < to) {
+        body = new Uint8Array(await answer.arrayBuffer());
+        for (const [at, text] of changes) { [...text].forEach((letter, i) => { body[at + i - start] = letter.charCodeAt(0); }); } // outside of this part: nothing happens
+    }
+    return new Response(body, { status, headers: answer.headers });
+}
+
+if (typeof skipWaiting == 'function') { // this file is the service worker
+    addEventListener('install', () => skipWaiting());
+    addEventListener('message', (event) => event.waitUntil(clients.claim()));
+    addEventListener('fetch', (event) => {
+        const { request } = event;
+        if (request.destination == 'video' && request.url.includes('?change=')) { event.respondWith(changed_film(request)); }
+    });
 }
 
 // Loads the lines from the current time on, one by one: the current line comes first, and the film keeps its bandwidth
@@ -396,14 +486,21 @@ async function mkv_subtitles(read) {
 
 async function mkv_tracks(read) {
     const index = await mkv_read_index(read, ['tracks']);
-    return index && mkv_children(index.tracks, 'track').map((entry) => ({
-        type: MKV_TRACK_TYPES[mkv_uint(entry, 'track_type')],
-        codec: utf8(mkv_child(entry, 'codec')),
-        language: utf8(mkv_child(entry, 'language')) || MKV_DEFAULT_LANGUAGE,
-        width: mkv_uint(entry, 'video', 'width'),
-        height: mkv_uint(entry, 'video', 'height'),
-        channels: mkv_uint(entry, 'audio', 'channels'),
-    }));
+    return index && mkv_children(index.tracks, 'track').map((entry) => {
+        const type = mkv_child(entry, 'track_type');
+        const at = index.tracks_at + type.byteOffset + type.length - 1 - index.tracks.byteOffset; // its last byte, in the film
+        return {
+            type: MKV_TRACK_TYPES[number_of(type)],
+            show: [at, '\x02'], // what to write in the film, and where: this track is a sound…
+            hide: [at, '!'], // …or one that browsers do not know
+            name: utf8(mkv_child(entry, 'name')),
+            codec: utf8(mkv_child(entry, 'codec')),
+            language: utf8(mkv_child(entry, 'language')) || MKV_DEFAULT_LANGUAGE,
+            width: mkv_uint(entry, 'video', 'width'),
+            height: mkv_uint(entry, 'video', 'height'),
+            channels: mkv_uint(entry, 'audio', 'channels'),
+        };
+    });
 }
 
 async function mkv_read_index(read, names = ['info', 'tracks', 'cues']) {
@@ -416,7 +513,11 @@ async function mkv_read_index(read, names = ['info', 'tracks', 'cues']) {
     }
     if (!names.every((name) => position.has(MKV_ID[name]))) { return null; }
     const index = { head: start.subarray(0, segment.at), start: segment.start };
-    await Promise.all(names.map(async (name) => { index[name] = (await mkv_read_whole(read, segment.start + position.get(MKV_ID[name]), MKV_HEADER_MAX_BYTES)).data; }));
+    await Promise.all(names.map(async (name) => {
+        const at = segment.start + position.get(MKV_ID[name]), { data, start } = await mkv_read_whole(read, at, MKV_HEADER_MAX_BYTES);
+        index[name] = data;
+        index[name + '_at'] = at + start;
+    }));
     return index;
 }
 
@@ -549,11 +650,13 @@ async function mp4_tracks(read) {
         if (!box) { break; }
         const mdia = box.id == 'trak' && mp4_child(box.data, 'mdia'), stsd = mdia && mp4_child(mdia, 'minf', 'stbl', 'stsd');
         if (!stsd) { continue; }
-        const type = MP4_TRACK_TYPES[mp4_type(box.data)];
+        const type = MP4_TRACK_TYPES[mp4_type(box.data)], tkhd = mp4_child(box.data, 'tkhd');
         tracks.push({
             type, codec: utf8(stsd.subarray(12, 16)), language: mp4_language(mp4_child(mdia, 'mdhd')),
             ...(type == 'video' ? { width: number_at(stsd, 40, 2), height: number_at(stsd, 42, 2) } : {}),
             ...(type == 'sound' ? { channels: mp4_channels(stsd) } : {}),
+            show: [at + box.start + tkhd.byteOffset - box.data.byteOffset + 3, String.fromCharCode(tkhd[3] | 1)], // only the first one is enabled
+            hide: [at + 4, 'free'], // not a track, but unused bytes
         });
     }
     return tracks;

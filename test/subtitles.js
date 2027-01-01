@@ -293,7 +293,7 @@ function subtitles_tests() {
     const mp4_lines = async (track) => (await Promise.all(track.lines.map((line) => line.read()))).map((line) => [line.start, line.end, line.text].join(' ')).join('|');
 
     QUnit.test('the tracks of a film', async function(assert) {
-        const check = async (read, expected, message) => assert.deepEqual(JSON.parse(JSON.stringify(await read || null)), expected, message);
+        const check = async (read, expected, message) => assert.deepEqual(JSON.parse(JSON.stringify(await read || null, (key, value) => ['show', 'hide'].includes(key) ? undefined : value)), expected, message);
         const VIDEO = { type: 1, codec: 'V_VP9', details: element(MKV_ID.video, element(MKV_ID.width, 7, 128), element(MKV_ID.height, 4, 56)) };
         const SOUND = { type: 2, codec: 'A_EAC3', language: 'fre', details: element(MKV_ID.audio, element(MKV_ID.channels, 6)) };
         for (const has_index of [true, false]) {
@@ -309,6 +309,49 @@ function subtitles_tests() {
             { type: 'video', codec: 'avc1', language: '', width: 1920, height: 800 }, { type: 'sound', codec: 'ec-3', language: '' }, { type: 'sound', codec: 'ac-3', language: '', channels: 6 },
             { type: 'sound', codec: 'mp4a', language: '', channels: 6 }, { type: 'sound', codec: 'mp4a', language: '', channels: 2 }, { type: 'subtitles', codec: 'tx3g', language: '' }, { codec: 'tx3g', language: '' }]);
         await check(mp4_tracks(reader_of(new Uint8Array())), null, 'not a film');
+    });
+
+    QUnit.module('the sound that browsers find', function() {
+        // a server that knows ranges, and a browser that reads all from `start`, part after part
+        const received = async (bytes, changes, start = 0) => {
+            const read = async (url, { headers: { Range } }) => {
+                const [from, to = bytes.length - 1] = Range.match(/\d+/g).map(Number);
+                return new Response(bytes.slice(from, to + 1), { status: 206, headers: { 'Content-Range': 'bytes {0}-{1}/{2}'.format(from, Math.min(to, bytes.length - 1), bytes.length) } });
+            };
+            const all = new Uint8Array(bytes.length - start), url = 'https://a.b/film.mkv?change=' + encodeURIComponent(JSON.stringify(changes));
+            for (let at = start, part; at < bytes.length; at += part.length) {
+                const answer = await changed_film({ url, headers: new Map([['Range', 'bytes={0}-'.format(at)]]) }, read);
+                part = new Uint8Array(await answer.arrayBuffer());
+                if (answer.status != 206 || !part.length || !answer.headers.get('Content-Range').startsWith('bytes {0}-{1}/'.format(at, at + part.length - 1))) { return 'a wrong answer at ' + at; }
+                all.set(part, at - start);
+            }
+            return all;
+        };
+        QUnit.test('only the chosen one', async function(assert) {
+            const SOUNDS = ['eng', 'fre', 'jpn'];
+            const mkv = film({ tracks: [{ type: 1 }, ...SOUNDS.map((language) => ({ type: 2, language })), {}] });
+            const mp4 = mp4_film([{ type: 'vide', format: 'avc1' }, ...SOUNDS.map(() => ({ type: 'soun', format: 'ac-3', entry: new Array(28).fill(0) })), {}]);
+            for (const [bytes, tracks_of, count] of [[mkv, mkv_tracks, 5], [mp4, mp4_tracks, 3]]) { // a hidden track of .mp4 is no more in the list
+                const sounds = (await tracks_of(reader_of(bytes))).filter(({ type }) => type == 'sound');
+                for (const chosen of [0, 1, 2]) {
+                    const changed = await received(bytes, sounds.map(({ show, hide }, i) => i == chosen ? show : hide));
+                    const tracks = await tracks_of(reader_of(changed)), found = tracks.filter(({ type }) => type == 'sound');
+                    assert.deepEqual([changed.length, tracks.length, found.length, found[0].show], [bytes.length, count, 1, sounds[chosen].show]);
+                    assert.equal(changed[sounds[chosen].show[0]], sounds[chosen].show[1].charCodeAt(0), 'browsers take it');
+                }
+            }
+        });
+        QUnit.test('wherever the browser starts to read', async function(assert) {
+            const bytes = new Uint8Array(3.5 * CHANGED_BLOCK).fill(7), changes = [[CHANGED_BLOCK + 9, 'free'], [2 * CHANGED_BLOCK - 2, 'free']], expected = bytes.slice();
+            for (const [at, text] of changes) { expected.set(bytes_of(text), at); }
+            for (const start of [0, 5, CHANGED_BLOCK, CHANGED_BLOCK + 11, 2 * CHANGED_BLOCK - 1, 2 * CHANGED_BLOCK, 3 * CHANGED_BLOCK + 1]) {
+                assert.equal(String(await received(bytes, changes, start)), String(expected.slice(start)), 'from ' + start);
+            }
+        });
+        QUnit.test('an error stays one', async function(assert) {
+            const answer = await changed_film({ url: 'https://a.b/c?change=[[9,"!"]]', headers: new Map() }, async () => new Response('login', { status: 401 }));
+            assert.deepEqual([answer.status, await answer.text()], [401, 'login']);
+        });
     });
 
     QUnit.module('mp4_subtitles', function() {
@@ -603,6 +646,66 @@ function subtitles_tests() {
             press();
             await settled();
             assert.equal(cues(), '2,1');
+        });
+    });
+
+    QUnit.module('sound_choice', function(hooks) {
+        const SOUNDS = [{ type: 'sound', codec: 'A_EAC3', channels: 6, language: 'eng', show: [1, 'E'], hide: [1, '!'] }, { type: 'sound', codec: 'A_AAC', language: 'fre', name: 'VFF', show: [2, 'F'], hide: [2, '!'] }];
+        hooks.before(() => { FORMATS.test = { tracks: async () => [{ type: 'video' }, ...SOUNDS] }; });
+        hooks.after(() => { delete FORMATS.test; });
+        hooks.afterEach(() => localStorage.removeItem(SOUND_KEY));
+        const opened = async (given, browser = { serviceWorker: { controller: {} } }) => {
+            const names = [], source = {}, log = [];
+            const video = Object.assign(fake_video(), { playbackRate: 1, paused: true, querySelector: () => source, load: () => log.push('load'), play: async () => { log.push('play'); } }, given);
+            const sound = sound_choice(video, 'a b.test', (name) => names.push(name), browser);
+            video.send('loadedmetadata');
+            await settled();
+            return { video, names, source, log, next: async () => { sound.next(); await settled(); } };
+        };
+        QUnit.test('with a changed film, that goes on where it was', async function(assert) {
+            const { video, names, source, log, next } = await opened({ currentTime: 50, playbackRate: 1.5, paused: false });
+            await next();
+            assert.deepEqual(names, ['EN E-AC-3 5.1', 'FR VFF']);
+            assert.equal(decodeURIComponent(source.src), 'a b.test?change=[[1,"!"],[2,"F"]]');
+            Object.assign(video, { currentTime: 0, playbackRate: 1, paused: true }); // what load() does
+            await next(); // pressed again before it is there
+            video.send('loadedmetadata');
+            assert.deepEqual([video.currentTime, video.playbackRate, log.join()], [50, 1.5, 'load,load,play']);
+            assert.equal(decodeURIComponent(source.src), 'a b.test?change=[[1,"E"],[2,"!"]]');
+        });
+        QUnit.test('by the browser, when it can (Safari, some TVs)', async function(assert) {
+            const audioTracks = [{ enabled: true }, { enabled: false }];
+            const { names, log, next } = await opened({ audioTracks }, {});
+            await next();
+            assert.deepEqual([audioTracks.map(({ enabled }) => enabled), names.pop(), log], [[false, true], 'FR VFF', []]);
+        });
+        QUnit.test('the same one for the next film', async function(assert) {
+            await (await opened()).next();
+            const { names, log } = await opened();
+            assert.deepEqual([names.pop(), log], ['FR VFF', ['load']]);
+        });
+        QUnit.test('the first time, the page waits for its worker', async function(assert) {
+            const calls = [], serviceWorker = fake_target({ controller: null });
+            const active = { postMessage: () => calls.push('control') };
+            Object.assign(serviceWorker, { register: async (url, { scope }) => { calls.push(url + ' ' + scope); }, ready: Promise.resolve({ active }) });
+            const { names, log, next } = await opened({}, { serviceWorker });
+            await next();
+            assert.deepEqual([calls, log], [['/___ngxp/video.js /', 'control'], []], 'not loaded before');
+            serviceWorker.controller = {};
+            serviceWorker.send('controllerchange');
+            await settled();
+            await next();
+            assert.deepEqual([calls.length, log, names.length], [2, ['load', 'load'], 3]);
+        });
+        QUnit.test('the page cannot have a worker: says the sound that is heard', async function(assert) {
+            const { names, log, next } = await opened({}, { serviceWorker: fake_target({ register: async () => { throw new Error('certificate'); } }) });
+            await next();
+            assert.deepEqual([names, log], [['EN E-AC-3 5.1'], []]);
+        });
+        QUnit.test('no choice: no button', async function(assert) {
+            const { names, next } = await opened({}, {}); // http, and a browser that cannot
+            await next();
+            assert.deepEqual(names, []);
         });
     });
 }

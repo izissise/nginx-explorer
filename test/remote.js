@@ -289,7 +289,7 @@ function remote_tests() {
             const list = table(['Filename'], rows);
             dom('#qunit-fixture')[0].append(el('style', { innerText: '.hide { display: none !important }' }), list);
             dom('#ftbody')[0].style = 'display: grid; grid-template-columns: 400px 400px';
-            const real = { film_player, open_film, play_in_vlc, film_loader, range_reader, exif_of, photo_details }, vlc = [];
+            const real = { film_player, open_film, sound_choice, play_in_vlc, film_loader, range_reader, exif_of, photo_details }, vlc = [];
             range_reader = (link) => async () => link;
             exif_of = (start) => start;
             photo_details = (text) => ({ text, place: [48.8584, -2.2945] });
@@ -306,6 +306,11 @@ function remote_tests() {
                 return player;
             };
             open_film = () => ({ next: (step) => { subtitle_steps.push(step); } });
+            sound_choice = (video, link, on_choice) => {
+                const sounds = ['EN', 'FR', 'JA'];
+                if (link == 'b.mkv') { on_choice(sounds[0]); } // the other one has no choice
+                return { next: () => { sounds.push(sounds.shift()); on_choice(sounds[0]); } };
+            };
             const press = (key, more) => {
                 const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more });
                 document.activeElement.dispatchEvent(event);
@@ -356,6 +361,12 @@ function remote_tests() {
                 globalThis.Hisense = {};
                 assert.deepEqual([1, 2].map(() => { press('ArrowDown'); return screen().querySelector('video').playbackRate; }), [2, 1], 'only the speeds this TV has');
                 delete globalThis.Hisense;
+                const sound = () => (screen().querySelector('[title=sound]:not(.hide)') || {}).value;
+                assert.equal(sound(), '🗣️ EN');
+                press('2'); press('2', { repeat: true });
+                assert.equal(sound(), '🗣️ FR', '2: the next sound');
+                screen().querySelector('[title=sound]').click();
+                assert.deepEqual([sound(), screen().innerText.split('2 🗣️').length], ['🗣️ JA', 2], 'and its button; the key is said once');
                 press('ColorF1Green'); press('Subtitle');
                 assert.deepEqual(subtitle_steps, [1, -1, 1], 'green: the one before');
                 for (const key of ['0', 'ColorF0Red']) {
@@ -373,7 +384,7 @@ function remote_tests() {
                 press('Unidentified', { keyCode: 406 });
                 assert.equal(film(), 'b.mkv', 'blue: the next film, but there is none');
                 press('Unidentified', { keyCode: 405 });
-                assert.deepEqual([film(), dom('.screen').length], ['a.mkv', 1], 'yellow: the one before, that has one sound');
+                assert.deepEqual([film(), dom('.screen').length, sound()], ['a.mkv', 1, undefined], 'yellow: the one before, that has one sound');
                 press('ColorF3Blue', { repeat: true });
                 assert.equal(film(), 'a.mkv');
                 press('Unidentified', { keyCode: 406 });

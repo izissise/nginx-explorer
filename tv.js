@@ -99,6 +99,7 @@ var BUTTONS = {
     forward_fast: ['MediaFastForward'],
     restart: ['ColorF0Red', '0'],
     vlc: ['1'],
+    next_sound: ['2', 'MediaAudioTrack'],
     next_subtitles: ['ArrowUp', 'Subtitle'],
     previous_subtitles: ['ColorF1Green'],
     speed: ['ArrowDown'],
@@ -293,6 +294,7 @@ function open_player(tile) {
     // on a computer, the mouse
     video.addEventListener('click', play_or_pause);
     bar.speed.addEventListener('click', next_speed);
+    bar.sound.addEventListener('click', () => sound.next());
     bar.subtitles.addEventListener('click', () => film.next(1));
     if (bar.vlc) { bar.vlc.addEventListener('click', to_vlc); }
     if (bar.close) { bar.close.addEventListener('click', () => close()); }
@@ -316,6 +318,7 @@ function open_player(tile) {
         forward_fast: seeker.move(60),
         restart: once(restart),
         vlc: once(to_vlc),
+        next_sound: once(() => sound.next()),
         next_subtitles: once(() => film.next(1)),
         previous_subtitles: once(() => film.next(-1)),
         speed: once(next_speed),
@@ -338,6 +341,11 @@ function open_player(tile) {
     });
 
     const film = open_film(player, (name) => { bar.subtitles.value = '💬 ' + name; });
+    const sound = sound_choice(video, link, (name) => { // there is a choice
+        if (!bar.sound.value) { bar.keys.append('   2 🗣️'); }
+        bar.sound.value = '🗣️ ' + name;
+        bar.sound.classList.remove('hide');
+    });
     const timer = setInterval(() => { loader.check(); draw(); }, LOAD_CHECK_MS);
     video.preload = 'auto';
     if (is_film(link)) { loader.fill(); } else { play(); }
@@ -387,6 +395,7 @@ function film_bar(link) {
     const button = (title, more) => el('input', { type: 'button', title, ...more });
     const buttons = {
         speed: button('speed'),
+        sound: button('sound', { className: 'hide' }),
         subtitles: button('subtitles'),
         ...(is_pointed() && has_vlc() ? { vlc: vlc_button() } : {}),
         ...(is_pointed() ? { close: button('close', { value: '✖️' }) } : {}),
