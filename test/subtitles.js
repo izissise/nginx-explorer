@@ -74,7 +74,7 @@ function subtitles_tests() {
         const found_in = async (film, files, folders, language = 'xx', chosen = '') => {
             const real = { fetch: globalThis.fetch, dom: globalThis.dom, browser_language: globalThis.browser_language };
             Object.assign(globalThis, {
-                dom: () => files.map((sort) => ({ cells: [{ dataset: { sort } }] })), browser_language: () => language,
+                dom: () => files.map((link) => ({ querySelector: () => ({ dataset: { link } }) })), browser_language: () => language,
                 fetch: async (url) => folders[url] ? new Response(['../', ...folders[url]].map((name) => `<a href="${name.split('/').map(encodeURIComponent).join('/')}">${name.slice(0, 9)}..&gt;</a>  21-May-2020 10:00  9\n`).join('')) : new Response('', { status: 404 }),
             });
             localStorage.setItem(SUBTITLES_KEY, chosen);
@@ -124,10 +124,10 @@ function subtitles_tests() {
         return [...id.toString(16).match(/../g).map((byte) => parseInt(byte, 16)), 0x10, ...number(data.length).slice(1), ...data]; // size on 4 bytes
     };
     const optional = (id, value, to_bytes) => value === undefined ? [] : element(id, to_bytes(value));
-    const track = ({ id = 1, type = 17, codec = 'S_TEXT/UTF8', language, name, encoding, header }) => element(MKV_ID.track,
+    const track = ({ id = 1, type = 17, codec = 'S_TEXT/UTF8', language, name, encoding, header, details = [] }) => element(MKV_ID.track,
         element(MKV_ID.track_number, id), element(MKV_ID.track_type, type), element(MKV_ID.codec, bytes_of(codec)),
         optional(MKV_ID.language, language, bytes_of), optional(MKV_ID.name, name, bytes_of),
-        optional(MKV_ID.codec_private, header, bytes_of), encoding ? element(MKV_ID.encodings, element(MKV_ID.encoding, encoding)) : []);
+        optional(MKV_ID.codec_private, header, bytes_of), details, encoding ? element(MKV_ID.encodings, element(MKV_ID.encoding, encoding)) : []);
     const ZLIB = element(MKV_ID.compression, element(MKV_ID.compression_algorithm, 0));
 
     // Lines are in a cluster each, after something else; the index comes last, further than the first read
@@ -266,7 +266,7 @@ function subtitles_tests() {
     // samples: [duration in ms, bytes], `per_chunk` in each chunk; the index comes after the film
     const mp4_film = (tracks) => {
         const mdat = [], start = box('ftyp').length + 16;
-        const traks = tracks.map(({ id, type = 'sbtl', format = 'tx3g', language = 0, name, samples = [], per_chunk = [1], edits, chapters, wide }, i) => {
+        const traks = tracks.map(({ id, type = 'sbtl', format = 'tx3g', language = 0, name, samples = [], per_chunk = [1], edits, chapters, wide, entry = [] }, i) => {
             const offsets = [], sizes = samples.map(([, bytes]) => bytes.length);
             for (let at = 0, chunk = 0; at < samples.length; chunk++) {
                 mdat.push(0xAA); // something else between the chunks
@@ -280,7 +280,7 @@ function subtitles_tests() {
                 edits ? box('edts', table('elst', edits.length, edits.flatMap((edit) => [...edit, 0x10000]))) : [],
                 box('mdia', box('mdhd', number(0), number(0), number(0), number(1000), number(0), short(language)), box('hdlr', number(0), number(0), bytes_of(type)),
                     box('minf', box('stbl',
-                        box('stsd', number(0), number(1), number(16), bytes_of(format)),
+                        box('stsd', number(0), number(1), number(8 + entry.length || 16), bytes_of(format), entry),
                         table('stts', samples.length, samples.flatMap(([duration]) => [1, duration])),
                         table('stsc', per_chunk.length, per_chunk.flatMap((count, chunk) => [chunk + 1, count, 1])),
                         table('stsz', is_same ? [sizes[0], sizes.length] : [0, sizes.length, ...sizes]),
@@ -292,15 +292,23 @@ function subtitles_tests() {
     const reader_of = (bytes) => async (at, size) => bytes.subarray(at, at + size);
     const mp4_lines = async (track) => (await Promise.all(track.lines.map((line) => line.read()))).map((line) => [line.start, line.end, line.text].join(' ')).join('|');
 
-    QUnit.test('the sound tracks of a film', async function(assert) {
-        const in_mkv = async (description) => { const bytes = film(description); return mkv_sounds(async (at, size) => bytes.subarray(at, at + size)); };
-        const VIDEO = { type: 1, codec: 'V_VP9' };
-        assert.deepEqual(await in_mkv({ tracks: [VIDEO, { type: 2, codec: 'A_EAC3' }, {}, { type: 2, codec: 'A_AAC' }] }), ['A_EAC3', 'A_AAC']);
-        assert.deepEqual(await in_mkv({ tracks: [VIDEO, {}] }), [], 'none');
-        assert.notOk(await in_mkv({ tracks: [VIDEO], has_index: false }), 'not known');
-        assert.deepEqual(await mp4_sounds(reader_of(mp4_film([{ type: 'vide', format: 'avc1' }, { type: 'soun', format: 'ec-3' }, {}]))), ['ec-3']);
-        assert.deepEqual(await mp4_sounds(reader_of(mp4_film([{ type: 'vide', format: 'avc1' }]))), [], 'none');
-        assert.notOk(await mp4_sounds(reader_of(new Uint8Array())), 'not known');
+    QUnit.test('the tracks of a film', async function(assert) {
+        const check = async (read, expected, message) => assert.deepEqual(JSON.parse(JSON.stringify(await read || null)), expected, message);
+        const VIDEO = { type: 1, codec: 'V_VP9', details: element(MKV_ID.video, element(MKV_ID.width, 7, 128), element(MKV_ID.height, 4, 56)) };
+        const SOUND = { type: 2, codec: 'A_EAC3', language: 'fre', details: element(MKV_ID.audio, element(MKV_ID.channels, 6)) };
+        for (const has_index of [true, false]) {
+            await check(mkv_tracks(reader_of(film({ tracks: [VIDEO, SOUND, {}, { type: 3 }], has_index }))), [{ type: 'video', codec: 'V_VP9', language: 'eng', width: 1920, height: 1080 },
+                { type: 'sound', codec: 'A_EAC3', language: 'fre', channels: 6 }, { type: 'subtitles', codec: 'S_TEXT/UTF8', language: 'eng' }, { codec: 'S_TEXT/UTF8', language: 'eng' }]);
+        }
+        await check(mkv_tracks(reader_of(new Uint8Array())), null, 'not a film');
+
+        const zeros = (count) => new Array(count).fill(0), sound = (channels, ...parts) => [...zeros(16), 0, channels, ...zeros(10), ...parts];
+        const esds = (...settings) => box('esds', number(0), 3, 0x80, 0x80, 0x80, 34, zeros(3), 4, 20, zeros(13), 5, 0x80, 0x80, 0x80, 2, settings); // lengths of 4 bytes, and of 1
+        await check(mp4_tracks(reader_of(mp4_film([{ type: 'vide', format: 'avc1', entry: [...zeros(24), 7, 128, 3, 32] }, { type: 'soun', format: 'ec-3', entry: sound(2) }, { type: 'soun', format: 'ac-3', entry: sound(6) },
+            { type: 'soun', format: 'mp4a', entry: sound(2, esds(0x11, 0xB0)) }, { type: 'soun', format: 'mp4a', entry: sound(2, esds(0x11, 0x90)) }, {}, { type: 'text' }]))), [
+            { type: 'video', codec: 'avc1', language: '', width: 1920, height: 800 }, { type: 'sound', codec: 'ec-3', language: '' }, { type: 'sound', codec: 'ac-3', language: '', channels: 6 },
+            { type: 'sound', codec: 'mp4a', language: '', channels: 6 }, { type: 'sound', codec: 'mp4a', language: '', channels: 2 }, { type: 'subtitles', codec: 'tx3g', language: '' }, { codec: 'tx3g', language: '' }]);
+        await check(mp4_tracks(reader_of(new Uint8Array())), null, 'not a film');
     });
 
     QUnit.module('mp4_subtitles', function() {

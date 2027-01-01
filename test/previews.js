@@ -18,7 +18,7 @@ function previews_tests() {
         const page = { asked: [], open_films: [], observed: new Set() };
         const icons = files.map(() => ({ src: 'icon', classes: [], classList: { add(name) { icons.find((icon) => icon.classList == this).classes.push(name); } } }));
         const rows = files.map(([link, size = '1', date = '1'], i) =>
-            ({ cells: [link, size, date].map((sort) => ({ dataset: { sort }, querySelector: () => icons[i] })) }));
+            ({ querySelector: () => ({ dataset: { link } }), cells: [link, size, date].map((sort) => ({ dataset: { sort }, querySelector: () => icons[i] })) }));
         page.icons = icons;
         page.scroll = (...indexes) => page.on_change(icons.map((target, i) => ({ target, isIntersecting: indexes.includes(i) })).filter(({ target }) => page.observed.has(target)));
         return with_globals({
@@ -31,14 +31,14 @@ function previews_tests() {
             photo_preview: async (link, size) => { page.asked.push(link); return 'photo of ' + size; },
             dom: () => page.open_films,
         }, async () => {
-            page.open = () => setup_previews(rows);
+            page.open = () => work_on_screen(preview_jobs(rows));
             page.open();
             try { await use(page); } finally { forget_previews(); }
         });
     };
     const sources = (page) => page.icons.map((icon) => icon.src).join();
 
-    QUnit.module('setup_previews', { beforeEach: () => forget_previews() }, function() {
+    QUnit.module('preview_jobs', { beforeEach: () => forget_previews() }, function() {
         QUnit.test('only the films, only on screen, once', (assert) => directory([['a.mkv'], ['b.txt'], ['c.MP4'], ['d.avi'], ['e/']], async (page) => {
             assert.equal(page.icons.map((icon) => icon.classes.join()).join('|'), 'preview||preview|preview|');
             assert.equal(page.asked.length, 0, 'nothing before it is on screen');
@@ -99,6 +99,100 @@ function previews_tests() {
             page.open();
             assert.equal(page.observed.size, 1);
         }, { frame: async (link) => { if (link == 'a.avi') { throw new Error('codec'); } return 'frame of ' + link; } }));
+    });
+
+    QUnit.module('tags of films', function() {
+        QUnit.test('split_name', function(assert) {
+            const check = (link, title, ...said) => { const found = split_name(link); assert.deepEqual([found.title, ...Object.values(found.said)], [title, ...said], link); };
+            check('The.Show.S01E01.A.Pilot.1080p.NF.WEB-DL.DUAL.DDP5.1.H.264-GROUP.mkv', 'The Show S01E01 A Pilot', '1080p', 'H.264', 'E-AC-3', 'multi', 'NF WEB-DL');
+            check('The Show (2014) - S03E01 - The Engineer\'s Delight (1080p AMZN WEB-DL x265 GROUP).mkv', 'The Show (2014) - S03E01 - The Engineer\'s Delight', '1080p', 'H.265', 'AMZN WEB-DL');
+            check('The.Show.S02E01.FRENCH.720p.WEB.H264-GROUP[site].mkv', 'The Show S02E01', '720p', 'H.264', 'fr', 'WEB');
+            check('The.Show.S02E01.Episode 1.WEBDL-720p.h264.mkv', 'The Show S02E01 Episode 1', '720p', 'H.264', 'WEBDL');
+            check('The Show S09E10 Boat of Paper 1080p iP WEB-DL AAC2 0 H 264-GROUP.mkv', 'The Show S09E10 Boat of Paper', '1080p', 'H.264', 'AAC', 'iP WEB-DL');
+            check('A.Film.2023.1080p.BluRay.DDP5.1.x265.10bit-GROUP.mkv', 'A Film 2023', '1080p', 'H.265', '10 bit', 'E-AC-3', 'BluRay');
+            check('A_FILM_DVDRIP_FRENCH.avi', 'A FILM', 'fr', 'DVDRIP');
+            check('Un film (2017) VOSTFR DVDrip XviD AC3-GROUP.avi', 'Un film (2017)', 'XviD', 'AC-3', 'fr', 'DVDrip');
+            check('Robot 2.0 2025 1080p (DUAL) WEB-DL HEVC x265 5.1.mkv', 'Robot 2.0 2025', '1080p', 'H.265', 'multi', 'WEB-DL');
+            for (const name of ['Silence S01E01', 'The French Web (2006)', 'Aachen 1944', 'DD and the AC', 'holiday_2024.05.12', '[S4.Ep7] Snow', 'Mad MAX', 'A_S2E8 [70718b00-ac37-433f-aac1-bcd38bb6f9d7]']) { check(name + '.mkv', name); }
+            check('1080p x264.mkv', '1080p x264', '1080p', 'H.264'); // nothing else to show
+        });
+        QUnit.test('pixels_name', function(assert) {
+            const check = (...sizes) => sizes.map(([width, height]) => pixels_name({ width, height })).join();
+            assert.equal(check([3840, 1600], [1920, 1080], [1920, 800], [1440, 1080], [1080, 1920], [1280, 536], [720, 576], [640, 272]), '2160p,1080p,1080p,1080p,1080p,720p,576p,360p');
+        });
+        QUnit.test('film_tags', function(assert) {
+            const facts = { pixels: '1080p', video: 'H.265', sound: ['E-AC-3 5.1', 'AAC 2.0'], languages: ['en', 'fr'], subtitles: ['en', 'de', 'es', 'fr', 'it'], source: 'WEB-DL' };
+            const texts = (...args) => film_tags(...args).map(({ text }) => text).join('|');
+            assert.equal(texts('a.mkv', facts, ['fr-FR', 'fr', 'pt']), '📦 mkv|📺 1080p|🎬 H.265|🔊 E-AC-3 5.1|🔊 AAC 2.0|🗣️ FR|🗣️ EN|💬 FR|💬 DE|💬 EN|💬 ES|💬 IT|📥 WEB-DL', 'my language first');
+            assert.equal(texts('a.avi', { sound: 'AC-3', depth: '10 bit', languages: 'multi' }, ['fr']), '📦 avi|🎨 10 bit|🔊 AC-3|🗣️ MULTI', 'from its name only');
+            assert.deepEqual(film_tags('a.avi', {}, []), [{ kind: 'format', text: '📦 avi', title: 'kind of file: avi' }]);
+        });
+        QUnit.test('without_show: what the folder already says', function(assert) {
+            const check = (path, title, shown) => assert.equal(without_show(title, path), shown, path);
+            check('/shows/The%20Show/', 'The Show S01E01 A Pilot', 'S01E01 A Pilot');
+            check('/The.Show.S01.1080p.WEB-DL.x264-GROUP/', 'The Show (2014) - S01E01 - A Pilot', 'S01E01 - A Pilot');
+            check('/The%20Show%20(2014)/Season%201/', 'the show s01e01', 's01e01');
+            check('/%C3%89t%C3%A9(s)/', 'Etes S01E01', 'S01E01');
+            check('/1923/', '1923 S01E01', 'S01E01');
+            check('/theshow/', 'THE SHOW_S2E8 - Back', 'S2E8 - Back');
+            check('/The%20Show/', 'The Show - Episode 3', 'Episode 3');
+            check('/The%20Cat%20and%20Dog%20Show/', 'Cat, Dog & the Show - S01E01', 'S01E01');
+            check('/acote/', 'À côté (10_35)', '(10_35)');
+            check('/show/', '101_SHOW EP01_Été', 'S01E01 Été');
+            check('/show/', '103_Show - SHOW_EP03_Back', 'S01E03 Back');
+            check('/show/', '203_SHOW - The Boat', 'S02E03 The Boat');
+            check('/show/', 'Show - Saison 2 (10_35)', 'Saison 2 (10_35)');
+            check('/Show%20of%2015/', '[S3.Ep1] Show of 15 - Snow', '[S3.Ep1] Snow');
+            for (const [path, title] of [['/Show/', '106_Show'], ['/Show/', 'The Lantern Show S01E01'], ['/Show/', 'Show Boat S01E01'], ['/Show/', 'S01E01 Show Attacks'], ['/The/', 'The Show S01E01'], ['/The%20Shows/', 'The Show S01E01'], ['/Other/', 'The Show S01E01'], ['/The%20Show/', 'The Show'], ['/The%20Show/', 'The Show 3'], ['/The%20Show/', 'S01E01 The Show'], ['/', '(S01E01) Pilot']]) { check(path, title, title); }
+        });
+        QUnit[document.body ? 'test' : 'skip']('name_files: sorted by the names that are shown', function(assert) {
+            const files = ['106_LANTERN SHOW_EP06_Night.mkv', 'Extras/', 'The Lantern Show (2026) - S01E03 - Delight.mp4', 'The Lantern Show S01E10.mkv', 'The Lantern Show S01E02.mkv', 'The Lantern Show S01E02.srt', 'The.Lantern.Show.S01E01.1080p.mkv'];
+            const rows = files.map((link) => el('tr', {}, [format_name(link, link)])), real = without_show;
+            without_show = (title) => real(title, '/The%20Lantern%20Show/');
+            try { name_files(rows); } finally { without_show = real; }
+            const list = table(['Filename'], rows);
+            sort_table([list.tHead], [...list.tBodies], 0, false);
+            assert.equal([...list.tBodies[0].rows].map((row) => row.querySelector('a > span').innerText).join('|'), 'Extras/|S01E01|S01E02|S01E02.srt|S01E03 - Delight|S01E06 Night|S01E10');
+            assert.deepEqual(rows.map(link_of), files, 'the links stay');
+        });
+        QUnit.test('film_facts', async function(assert) {
+            const asked = [], read = async (at, size) => { asked.push([at, size]); return new Uint8Array(Math.min(size, 20000 - at)).fill(at ? 2 : 1); };
+            const TRACKS = [{ type: 'video', codec: 'avc1', width: 1920, height: 800 }, { type: 'sound', codec: 'A_EAC3', channels: 6, language: 'fre' }, { type: 'sound', codec: 'A_EAC3', channels: 6, language: 'eng' },
+                { type: 'sound', codec: 'A_ODD', language: 'und' }, { type: 'subtitles', codec: 'S_ODD', language: 'fra' }, { type: 'subtitles', language: 'pt-BR' }, { type: 'subtitles', language: '' }, { type: undefined }];
+            const format = { tracks: async (near) => { assert.equal(((await near(100, 50)).length + (await near(16000, 1000))[0]), 52); return TRACKS; } };
+            assert.deepEqual(await film_facts(format, read), { pixels: '1080p', video: 'H.264', sound: ['E-AC-3 5.1'], languages: ['fr', 'en'], subtitles: ['fr', 'pt'] });
+            assert.deepEqual(asked, [[0, TAGS_START_BYTES], [16000, 1000]], 'one request for all that is at the start');
+            assert.deepEqual(JSON.stringify(await film_facts({ tracks: async () => undefined }, read)), '{}', 'not known: what the name says stays');
+        });
+        QUnit[document.body ? 'test' : 'skip']('on the listing, then kept', async function(assert) {
+            const asked = [], observed = [], files = ['The.Show.S01E01.720p.FRENCH.x264.mkv', 'b.avi', 'c.txt'];
+            const rows = () => files.map((link) => el('tr', {}, [format_name(link, link), format_size(1000), format_date(1000, 2000)]));
+            const text = ({ cells: [cell] }) => [cell.querySelector('a > span'), ...cell.querySelectorAll('i')].map((e) => e.innerText).join('|');
+            let on_change;
+            const film = { tracks: async () => [{ type: 'video', codec: 'V_AV1', width: 1920, height: 1080 }] };
+            await with_globals({
+                IntersectionObserver: class { constructor(callback) { on_change = callback; } observe(target) { observed.push(target); } unobserve() {} },
+                FORMATS: { mkv: film }, range_reader: (link) => async () => { asked.push(link); return new Uint8Array(9); },
+            }, async () => {
+                const [first, ...others] = rows(), places = ({ cells: [cell] }) => [...cell.querySelectorAll('.tags > span')].map(({ className }) => className).join();
+                name_files([first, ...others]);
+                work_on_screen(tag_jobs([first, ...others]));
+                assert.deepEqual([places(first), places(others[0])], ['format,pixels,video,sound,languages', 'format'], 'the place of a sound that is not known stays, to be aligned');
+                assert.equal([first, ...others].map(text).join(' / '), 'The Show S01E01|📦 mkv|📺 720p|🎬 H.264|🗣️ FR / b|📦 avi / c.txt', 'at once, from the names');
+                assert.deepEqual([observed.length, asked.length], [1, 0]);
+                assert.equal(first.querySelector('a').download, files[0], 'the file keeps its name');
+                assert.equal(first.querySelectorAll('a .tags').length, is_tv_page() ? 1 : 0, 'in the list, a tag is not a link');
+                on_change([{ target: observed[0], isIntersecting: true }]);
+                await settled(); await settled();
+                assert.equal(text(first), 'The Show S01E01|📦 mkv|📺 1080p|🎬 AV1|🗣️ FR', 'then from the film, and its name for the rest');
+                const [again] = rows();
+                name_files([again]);
+                work_on_screen(tag_jobs([again]));
+                assert.equal(text(again), text(first));
+                assert.deepEqual(asked, [files[0]], 'once');
+            });
+            forget_previews();
+        });
     });
 
     QUnit.test('previews go on once the film is closed', async function(assert) {

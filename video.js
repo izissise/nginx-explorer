@@ -7,8 +7,8 @@ var VLC_LINK_SECONDS = 24 * 3600;
 var SUBTITLES_KEY = 'ngxp subtitles'; // localStorage, the name of the last ones chosen
 var SUBTITLES_FOLDER = /^sub(s|titles)?\/$/i, EXTRAS_FOLDER = /^extras?\/$/i;
 var ADDRESS_MAX = 7000; // nginx refuses more than 8 KB
-var MKV = { subtitles: mkv_subtitles, sounds: mkv_sounds, frame: mkv_frame, parts: mkv_parts };
-var MP4 = { subtitles: mp4_subtitles, sounds: mp4_sounds, frame: mp4_frame, parts: mp4_parts };
+var MKV = { subtitles: mkv_subtitles, tracks: mkv_tracks, frame: mkv_frame, parts: mkv_parts };
+var MP4 = { subtitles: mp4_subtitles, tracks: mp4_tracks, frame: mp4_frame, parts: mp4_parts };
 var FORMATS = { mkv: MKV, webm: MKV, mp4: MP4, m4v: MP4, mov: MP4 }; // the films that can be read here
 
 // on_choice gets the name of the subtitles, next(1) and next(-1) of what it returns choose others
@@ -194,7 +194,7 @@ function range_reader(link) {
 
 // [{ file, label }]
 async function subtitle_files(film) {
-    const files = [...dom('#ftbody tr')].map((tr) => tr.cells[0].dataset.sort);
+    const files = [...dom('#ftbody tr')].map(link_of);
     return [...srt_files_of(film, files), ...(await srt_files_in_folders(film, files).catch(log_failure('subtitles')) || [])];
 }
 
@@ -314,7 +314,8 @@ function webm_text(cue) {
 // <format>_subtitles(read) gives the subtitle tracks of a film, in its order:
 //     { label, is_readable, lines: [{ start, end, read() }] }
 // read(at, size) gives a promise of that part of the film, read() one of { start, end, text or picture() }.
-// <format>_sounds(read) gives the format of each sound track, nothing when the film cannot be read
+// <format>_tracks(read) gives all its tracks, nothing when the film cannot be read:
+//     { type: 'video', 'sound' or 'subtitles', codec, language, width, height, channels }
 
 // these take undefined, for an optional part that is not there
 function number_of(bytes) {
@@ -341,14 +342,16 @@ var MKV_ID = {
     seek_head: 0x114D9B74, seek: 0x4DBB, seek_id: 0x53AB, seek_position: 0x53AC,
     info: 0x1549A966, timestamp_scale: 0x2AD7B1,
     tracks: 0x1654AE6B, track: 0xAE, track_number: 0xD7, track_type: 0x83, codec: 0x86, codec_private: 0x63A2, name: 0x536E, language: 0x22B59C,
+    video: 0xE0, width: 0xB0, height: 0xBA, audio: 0xE1, channels: 0x9F,
     encodings: 0x6D80, encoding: 0x6240, compression: 0x5034, compression_algorithm: 0x4254,
     cues: 0x1C53BB6B, cue_point: 0xBB, cue_time: 0xB3, cue_positions: 0xB7,
     cue_track: 0xF7, cue_cluster: 0xF1, cue_relative: 0xF0, cue_duration: 0xB2,
     cluster: 0x1F43B675, timestamp: 0xE7, simple_block: 0xA3, block_group: 0xA0, block: 0xA1, block_duration: 0x9B,
 };
 var MKV_VIDEO_TRACK = 1;
-var MKV_SOUND_TRACK = 2;
 var MKV_SUBTITLE_TRACK = 17;
+var MKV_TRACK_TYPES = { [MKV_VIDEO_TRACK]: 'video', 2: 'sound', [MKV_SUBTITLE_TRACK]: 'subtitles' };
+var MKV_DEFAULT_LANGUAGE = 'eng';
 var MKV_DEFAULT_SCALE = 1e6; // nanoseconds
 var MKV_HEADER_MAX_BYTES = 12;
 var MKV_START_BYTES = 4096; // the table of contents is at the start
@@ -391,14 +394,19 @@ async function mkv_subtitles(read) {
     return tracks.map(({ label, lines }) => ({ label, lines, is_readable: lines.length > 0 }));
 }
 
-async function mkv_sounds(read) {
-    const index = await mkv_read_index(read);
-    return index && mkv_children(index.tracks, 'track')
-        .filter((entry) => mkv_uint(entry, 'track_type') == MKV_SOUND_TRACK)
-        .map((entry) => utf8(mkv_child(entry, 'codec')));
+async function mkv_tracks(read) {
+    const index = await mkv_read_index(read, ['tracks']);
+    return index && mkv_children(index.tracks, 'track').map((entry) => ({
+        type: MKV_TRACK_TYPES[mkv_uint(entry, 'track_type')],
+        codec: utf8(mkv_child(entry, 'codec')),
+        language: utf8(mkv_child(entry, 'language')) || MKV_DEFAULT_LANGUAGE,
+        width: mkv_uint(entry, 'video', 'width'),
+        height: mkv_uint(entry, 'video', 'height'),
+        channels: mkv_uint(entry, 'audio', 'channels'),
+    }));
 }
 
-async function mkv_read_index(read) {
+async function mkv_read_index(read, names = ['info', 'tracks', 'cues']) {
     const start = await read(0, MKV_START_BYTES);
     const segment = [...mkv_elements(start)].find((element) => element.id == MKV_ID.segment);
     if (!segment) { return null; }
@@ -406,16 +414,16 @@ async function mkv_read_index(read) {
     for (const seek of mkv_children(mkv_child(segment.data, 'seek_head'), 'seek')) {
         position.set(mkv_uint(seek, 'seek_id'), mkv_uint(seek, 'seek_position'));
     }
-    const parts = [MKV_ID.info, MKV_ID.tracks, MKV_ID.cues];
-    if (!parts.every((id) => position.has(id))) { return null; }
-    const [info, tracks, cues] = (await Promise.all(parts.map((id) => mkv_read_whole(read, segment.start + position.get(id), MKV_HEADER_MAX_BYTES)))).map(({ data }) => data);
-    return { head: start.subarray(0, segment.at), start: segment.start, info, tracks, cues };
+    if (!names.every((name) => position.has(MKV_ID[name]))) { return null; }
+    const index = { head: start.subarray(0, segment.at), start: segment.start };
+    await Promise.all(names.map(async (name) => { index[name] = (await mkv_read_whole(read, segment.start + position.get(MKV_ID[name]), MKV_HEADER_MAX_BYTES)).data; }));
+    return index;
 }
 
 // decode is missing when the kind of subtitles is not known here, or encrypted
 function mkv_describe_track(entry) {
     const number = mkv_uint(entry, 'track_number');
-    const language = utf8(mkv_child(entry, 'language')) || 'eng'; // the default of the format
+    const language = utf8(mkv_child(entry, 'language')) || MKV_DEFAULT_LANGUAGE;
     const codec = utf8(mkv_child(entry, 'codec'));
     const header = utf8(mkv_child(entry, 'codec_private'));
     const encoding = mkv_child(entry, 'encodings', 'encoding');
@@ -502,7 +510,9 @@ function mkv_uint(bytes, ...path) {
 // Format: https://developer.apple.com/documentation/quicktime-file-format
 // shortcut: films made of fragments (streaming) have no index here, read their `sidx` if one shows up
 var MP4_HEADER_MAX_BYTES = 16;
+var MP4_TRACK_START_BYTES = 2048; // what describes it, before its long tables
 var MP4_SUBTITLE_TRACKS = ['sbtl', 'subt', 'subp', 'clcp', 'text'];
+var MP4_TRACK_TYPES = { vide: 'video', soun: 'sound', sbtl: 'subtitles', subt: 'subtitles', subp: 'subtitles', clcp: 'subtitles' }; // text is mostly for chapters
 var MP4_TEXT_OF_FORMAT = {
     tx3g: mp4_text, text: mp4_text,
     wvtt: (bytes) => mp4_children(bytes, 'vttc').map((cue) => utf8(mp4_child(cue, 'payl'))).join('\n'),
@@ -531,23 +541,52 @@ async function mp4_subtitles(read) {
         });
 }
 
-async function mp4_sounds(read) {
-    const moov = await mp4_read_moov(read);
-    return moov && mp4_children(moov, 'trak')
-        .filter((trak) => mp4_type(trak) == 'soun')
-        .map((trak) => utf8(mp4_child(trak, 'mdia', 'minf', 'stbl', 'stsd').subarray(12, 16)));
+async function mp4_tracks(read) {
+    const moov = await mp4_find_moov(read), tracks = [];
+    if (!moov) { return undefined; }
+    for (let at = moov.at, box; at < moov.at + moov.size; at += box.start + box.size) {
+        [box] = mp4_boxes(await read(at, MP4_TRACK_START_BYTES));
+        if (!box) { break; }
+        const mdia = box.id == 'trak' && mp4_child(box.data, 'mdia'), stsd = mdia && mp4_child(mdia, 'minf', 'stbl', 'stsd');
+        if (!stsd) { continue; }
+        const type = MP4_TRACK_TYPES[mp4_type(box.data)];
+        tracks.push({
+            type, codec: utf8(stsd.subarray(12, 16)), language: mp4_language(mp4_child(mdia, 'mdhd')),
+            ...(type == 'video' ? { width: number_at(stsd, 40, 2), height: number_at(stsd, 42, 2) } : {}),
+            ...(type == 'sound' ? { channels: mp4_channels(stsd) } : {}),
+        });
+    }
+    return tracks;
+}
+
+// stsd says 2 for nearly all films; for AAC the real number is in the settings of its decoder (esds)
+function mp4_channels(stsd) {
+    const SOUND_AT = 44, said = number_at(stsd, 32, 2), esds = mp4_child(stsd.subarray(SOUND_AT), 'esds');
+    if (!esds) { return said > 2 ? said : undefined; }
+    let at = 4;
+    for (const size of [3, 13, 0]) { // of the parts around these settings: each has a type, its length (1 to 4 bytes), then that
+        while (esds[++at] & 0x80);
+        at += 1 + size;
+    }
+    const channels = number_at(esds, at, 2) >> 3 & 15;
+    return channels == 7 ? 8 : channels;
 }
 
 function mp4_type(trak) {
     return utf8(mp4_child(trak, 'mdia', 'hdlr').subarray(8, 12));
 }
 
-// from box to box: it is often after the film
 async function mp4_read_moov(read) {
+    const moov = await mp4_find_moov(read);
+    return moov && read(moov.at, moov.size);
+}
+
+// from box to box: it is often after the film
+async function mp4_find_moov(read) {
     for (let at = 0, box; ; at += box.start + box.size) {
         [box] = mp4_boxes(await read(at, MP4_HEADER_MAX_BYTES));
         if (!box) { return undefined; }
-        if (box.id == 'moov') { return read(at + box.start, box.size); }
+        if (box.id == 'moov') { return { at: at + box.start, size: box.size }; }
     }
 }
 
@@ -734,6 +773,138 @@ function vobsub_picture(bytes, header) {
     return { width: screen_width, height: screen_height, is_stretched: true, parts: [{ x: left, y: top, width, height, pixels }] };
 }
 
+/* Tags, in place of what makes the names of films long and alike: first what the name says, then what is inside the film */
+
+// By kind: how it is written, and what to show when it is not that. The title is what comes before all of them
+var NAME_TAGS = [
+    ['pixels', /\b(2160|1440|1080|720|576|480)p\b/i],
+    ['video', /\b([xh][. ]?264|AVC)\b/i, 'H.264'], ['video', /\b([xh][. ]?265|HEVC)\b/i, 'H.265'], ['video', /\bAV1\b/i], ['video', /\bXviD\b/i, 'XviD'],
+    ['depth', /\b10[. -]?bits?\b/i, '10 bit'], ['light', /\bHDR(10)?\b/],
+    ['sound', /\b(E-?AC-?3(?!\w)|DDP(?=[. ]?\d)|DD\+)/i, 'E-AC-3'], ['sound', /\b(AC-?3(?!\w)|DD(?=\d[. ]\d))/i, 'AC-3'], ['sound', /\bAAC(?=\d[. ]\d|\W|$)/i, 'AAC'], ['sound', /\bDTS\b/],
+    ['languages', /\b((TRUE)?FRENCH|VF[FQ]?)\b/, 'fr'], ['languages', /\b(MULTI|DUAL)\b/, 'multi'], ['subtitles', /\bVOSTFR\b/i, 'fr'],
+    ['source', /\b(([A-Z]{2,4}|iP)[. ])?[Ww][Ee][Bb](-?DL|-?[Rr][Ii][Pp]|(?=[. -][xXhH]))\b/], ['source', /\b(Blu-?Ray|B[DR]Rip|HDTV|DVDRip|HDRip|HDLight)\b/i],
+];
+var CODEC_NAMES = { // .mkv, then .mp4
+    'V_MPEG4/ISO/AVC': 'H.264', 'V_MPEGH/ISO/HEVC': 'H.265', V_AV1: 'AV1', V_VP9: 'VP9', V_VP8: 'VP8', 'V_MPEG4/ISO/ASP': 'MPEG-4', V_MPEG2: 'MPEG-2',
+    A_AAC: 'AAC', A_AC3: 'AC-3', A_EAC3: 'E-AC-3', A_DTS: 'DTS', A_TRUEHD: 'TrueHD', A_OPUS: 'Opus', A_VORBIS: 'Vorbis', A_FLAC: 'FLAC', 'A_MPEG/L3': 'MP3',
+    avc1: 'H.264', avc3: 'H.264', hvc1: 'H.265', hev1: 'H.265', av01: 'AV1', vp09: 'VP9', mp4v: 'MPEG-4',
+    mp4a: 'AAC', 'ac-3': 'AC-3', 'ec-3': 'E-AC-3', dtsc: 'DTS', Opus: 'Opus', fLaC: 'FLAC',
+};
+var CHANNELS = { 1: ' 1.0', 2: ' 2.0', 6: ' 5.1', 8: ' 7.1' };
+var TAG_KINDS = { // in this order: symbol, meaning, and where it goes when it has no place of its own; main.css gives the colors and the places
+    format: ['📦', 'kind of file'], pixels: ['📺', 'size of the picture'], video: ['🎬', 'video codec'], depth: ['🎨', 'colors', 'video'], light: ['🎨', 'colors', 'video'],
+    sound: ['🔊', 'sound'], languages: ['🗣️', 'spoken'], subtitles: ['💬', 'subtitles'], source: ['📥', 'made from'],
+};
+var TAGS_START_BYTES = 16384; // most .mkv describe their tracks there: one request
+
+function tag_jobs(rows) {
+    return rows.filter((row) => is_film(link_of(row))).map((row) => {
+        const [cell] = row.cells, link = link_of(row), format = FORMATS[file_ext(link)], line = el('small', { className: 'tags' });
+        const show = (facts) => { line.innerText = ''; line.append(...tag_places(film_tags(link, { ...split_name(link).said, ...JSON.parse(facts) }))); };
+        const ask = format && (async () => JSON.stringify(await film_facts(format, range_reader(link))));
+        cell.classList.add('tagged');
+        if (is_tv_page()) { cell.querySelector('a > span').after(line); } else { cell.querySelector('a').before(line); } // in the list only the name is a link, a tile is all one button
+        show('{}');
+        return { key: PREVIEW_KEY + 'tags ' + preview_key(row), link, target: cell, show, ask };
+    });
+}
+
+// The same places for all files, to be aligned
+function tag_places(tags) {
+    const places = Object.keys(TAG_KINDS).filter((kind) => !TAG_KINDS[kind][2]).map((place) => {
+        const here = tags.filter(({ kind }) => (TAG_KINDS[kind][2] || kind) == place).map(({ text, title }) => el('i', { innerText: text, title }));
+        return el('span', { className: place + (here.length > 1 ? ' many' : '') }, here.length ? [el('span', {}, here)] : []);
+    });
+    while (!places[places.length - 1].firstChild) { places.pop(); } // nothing to align after the last tag
+    return places;
+}
+
+// The names that are shown, and sorted: shorter ones. The real one is in the tooltip
+function name_files(rows) {
+    for (const row of rows) {
+        const link = link_of(row), tile = row.querySelector('a');
+        tile.title = link;
+        if (link.endsWith('/')) { continue; }
+        const name = without_show(is_film(link) ? split_name(link).title : link, document.location.pathname);
+        tile.querySelector('span').innerText = row.cells[0].dataset.sort = name;
+    }
+}
+
+// In 'The.Show.S01.1080p/' and in 'The Show (2014)/Season 1/', 'The Show S01E01 Pilot' is 'S01E01 Pilot'.
+// The two names can differ by their accents, capitals, punctuation and small words. '203_The Show EP03_Back' is 'S02E03 Back'
+function without_show(title, path) {
+    const GAP = String.raw`[^\p{L}\p{N}]*`, SMALL_WORDS = `(?:(?:and|et|the)${GAP})*`;
+    const EPISODE = /^\W*(\d+[\W_]+)?(S\d{1,2}[ .]?E|\d{1,2}x\d\d|E(p(isode)?)?[ .]?\d|(Season|Saison) ?\d|\d+_\d)/i;
+    const plain = title.normalize('NFD'); // the accents are apart from their letters, GAP takes them
+    for (const folder of decodeURIComponent(path).split('/')) {
+        const show = folder.normalize('NFD').replace(/\p{M}/gu, '').split(/[\W_](?:(?:19|20)\d\d|S\d|Season|Saison)/i)[0];
+        const words = (show.match(/[\p{L}\p{N}]+/gu) || []).filter((word) => !/^(and|et|the)$/i.test(word));
+        if (!words.length) { continue; }
+        const letters = words.map((word) => [...word].join(GAP)).join(GAP + SMALL_WORDS);
+        const name = String.raw`(?:${SMALL_WORDS}${letters}(?![\p{L}\p{N}])(?:${GAP}(?:19|20)\d\d(?!\d))?[^\p{L}\p{N}([]*)+`; // with its year, maybe twice
+        const numbered = new RegExp(String.raw`^(\d)(\d\d)[\W_]+${name}(?:EP?\d+[\W_]*|(?=[\p{L}\p{N}]))`, 'iu'); // '203_The Show EP03_'
+        const named = new RegExp(String.raw`^(\d+[\W_]+|\W*S\d+\W?Ep?\d+\W+(?=.* - ))?${name}`, 'iu'); // 'The Show ', '01 The Show ', 'S01E01 The Show '
+        const short = plain.replace(numbered, 'S0$1E$2 ').replace(named, '$1');
+        if (short != plain && EPISODE.test(short)) { return short.normalize().trim(); }
+    }
+    return title;
+}
+
+// 'The.Show.S01E01.Pilot.1080p.NF.WEB-DL.H.264-X.mkv': { title: 'The Show S01E01 Pilot', said: { pixels: '1080p', video: 'H.264', source: 'NF WEB-DL' } }
+function split_name(link) {
+    const name = link.slice(0, link.lastIndexOf('.')), words = name.replace(/_/g, ' '), said = {};
+    let end = name.length;
+    for (const [kind, pattern, shown] of NAME_TAGS) {
+        const found = words.match(pattern);
+        if (!found) { continue; }
+        said[kind] = said[kind] || shown || found[0].replace('.', ' ');
+        end = Math.min(end, found.index);
+    }
+    const title = end < name.length && name.slice(0, end).replace(/[\s._([-]+$/, '');
+    if (!title) { return { title: name, said }; }
+    const is_dotted = title.split(/[._]/).length > title.split(' ').length;
+    return { title: is_dotted ? title.replace(/[._]+/g, ' ') : title, said };
+}
+
+// What is inside, without what is not known. The same kinds as NAME_TAGS, sound and languages can have several
+async function film_facts(format, read) {
+    const start = await read(0, TAGS_START_BYTES);
+    const tracks = await format.tracks(async (at, size) => at + size <= start.length ? start.subarray(at, at + size) : read(at, size)) || [];
+    const all = (type, describe) => {
+        const found = new Set(tracks.filter((track) => track.type == type).map(describe).filter(Boolean));
+        return found.size ? [...found] : undefined;
+    };
+    const [video = {}] = tracks.filter(({ type }) => type == 'video');
+    return {
+        pixels: video.width ? pixels_name(video) : undefined,
+        video: CODEC_NAMES[video.codec],
+        sound: all('sound', ({ codec, channels }) => CODEC_NAMES[codec] && CODEC_NAMES[codec] + (CHANNELS[channels] || '')),
+        languages: all('sound', short_language),
+        subtitles: all('subtitles', short_language),
+    };
+}
+
+// 1920x800 is a 1080p film without its black bands
+function pixels_name({ width, height }) {
+    const lines = Math.max(Math.min(width, height), Math.max(width, height) * 9 / 16);
+    return ([2160, 1440, 1080, 720].find((usual) => lines > usual * .9) || Math.round(lines)) + 'p';
+}
+
+// 'fre', 'fra' and 'fr-CA' are 'fr'
+function short_language({ language }) {
+    try { return Intl.getCanonicalLocales(language)[0].split('-')[0].replace(/^(und|zxx|mul|mis)$/, ''); } catch { return language; }
+}
+
+// [{ kind: 'sound', text: '🔊 E-AC-3 5.1', title: 'sound: E-AC-3 5.1' }, { kind: 'subtitles', text: '💬 FR', title: 'subtitles: FR' }…]
+function film_tags(link, facts, mine = navigator.languages) {
+    const first = mine.map((language) => language.split('-')[0]), said = { format: file_ext(link), ...facts };
+    const in_order = (codes) => [...new Set([...first.filter((code) => codes.includes(code)), ...codes.sort()])].map((code) => code.toUpperCase());
+    return Object.keys(TAG_KINDS).flatMap((kind) => {
+        const [symbol, meaning] = TAG_KINDS[kind], all = [].concat(said[kind] || []);
+        return (['languages', 'subtitles'].includes(kind) ? in_order(all) : all).map((one) => ({ kind, text: symbol + ' ' + one, title: meaning + ': ' + one }));
+    });
+}
+
 /* Previews: a frame of each film and a small copy of each photo in place of their icons, made by the browser and kept in it */
 
 var PREVIEW_WIDTH = 240;
@@ -743,40 +914,50 @@ var PHOTO_SMALL_BYTES = 2e5; // read whole, the others never are
 var PHOTO_START_BYTES = 66000; // the part with the small copy has 64 KB at most
 var MKV_CLUSTER_START_BYTES = 65536; // enough to find its first key frame
 
-// Asks the server as little as possible: once per file, only the ones on screen, one at a time, none while a film or a photo is open
-function setup_previews(rows) {
-    const has_pixels = !is_hisense() || typeof VideoDecoder != 'undefined'; // else see setup_tile_film()
+// Asks the server as little as possible: once per file, only the ones on screen, one at a time, none while a film or a photo is open.
+// jobs: [{ key, link, target, ask, show }], show() gets what ask() gives (a text, that is kept), when target is on screen
+function work_on_screen(jobs) {
     const on_screen = new Set();
     let is_working = false;
     const work = async () => {
         if (is_working) { return; }
         is_working = true;
-        for (const film of on_screen) { // also goes through the ones added meanwhile
+        for (const job of on_screen) { // also goes through the ones added meanwhile
             if (dom('.screen').length) { break; }
-            on_screen.delete(film);
-            observer.unobserve(film.icon);
-            await film.preview().then((frame) => { film.icon.src = frame; keep(film.key, frame); }).catch(log_failure(film.link));
+            on_screen.delete(job);
+            observer.unobserve(job.target);
+            await job.ask().then((answer) => { job.show(answer); keep(job.key, answer); }).catch(log_failure(job.link));
         }
         is_working = false;
     };
     for (const event of ['fullscreenchange', 'focusin']) { document.addEventListener(event, work); } // goes on once it is closed
-    const films = new Map();
+    const job_of = new Map(jobs.map((job) => [job.target, job]));
     const observer = new IntersectionObserver((entries) => {
-        for (const { target, isIntersecting } of entries) { on_screen[isIntersecting ? 'add' : 'delete'](films.get(target)); }
+        for (const { target, isIntersecting } of entries) { on_screen[isIntersecting ? 'add' : 'delete'](job_of.get(target)); }
         work();
     });
-    for (const { cells } of rows) {
-        const [link, size, date] = [...cells].map((cell) => cell.dataset.sort);
-        const is_film = FILM_EXTENSIONS.includes(file_ext(link));
-        if (!is_film && !IMAGE_EXTENSIONS.includes(file_ext(link))) { continue; }
-        const icon = cells[0].querySelector('.fileicon');
-        const key = PREVIEW_KEY + [document.location.pathname + link, size, date].join(' '); // another one when the file changes
+    for (const { key, target, ask, show } of jobs) {
         const kept = localStorage.getItem(key);
-        icon.classList.add('preview');
-        if (kept) { icon.src = kept; continue; }
-        films.set(icon, { icon, link, key, preview: () => is_film ? film_frame(link) : photo_preview(link, size) });
-        if (has_pixels || !is_film) { observer.observe(icon); }
+        if (kept) { show(kept); } else if (ask) { observer.observe(target); }
     }
+}
+
+// another one when the file changes
+function preview_key(row) {
+    const [, size, date] = [...row.cells].map((cell) => cell.dataset.sort);
+    return [document.location.pathname + link_of(row), size, date].join(' ');
+}
+
+function preview_jobs(rows) {
+    const has_pixels = !is_hisense() || typeof VideoDecoder != 'undefined'; // else see setup_tile_film()
+    return rows.flatMap((row) => {
+        const link = link_of(row), size = row.cells[1].dataset.sort;
+        if (!is_film(link) && !is_image(link)) { return []; }
+        const icon = row.cells[0].querySelector('.fileicon');
+        icon.classList.add('preview');
+        const ask = is_film(link) ? has_pixels && (() => film_frame(link)) : () => photo_preview(link, size);
+        return [{ key: PREVIEW_KEY + preview_key(row), link, target: icon, ask, show: (frame) => { icon.src = frame; } }];
+    });
 }
 
 // these TVs give the pixels of a <video> to no page

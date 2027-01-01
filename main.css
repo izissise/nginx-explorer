@@ -70,6 +70,10 @@ table, .form, form {
     box-shadow: 0 0 4px rgba(0, 0, 0, .1);
     margin-inline: auto;
     width: 83.33333%;
+    table-layout: fixed; /* a long list of tags does not widen it */
+}
+td:first-child {
+    overflow-wrap: anywhere;
 }
 table td, table th {
     line-height: 18px;
@@ -88,6 +92,7 @@ table th {
 table thead {
     position: sticky;
     top: 0;
+    z-index: 4; /* over the tags */
 }
 tbody tr {
     content-visibility: auto;
@@ -157,8 +162,152 @@ a, a:visited {
   vertical-align: middle;
 }
 
-td [title^='play '] {
+td [title^='play '] { /* as high as the icon of the file, with its margin: the line is not higher than the others */
     float: right;
+    min-height: 22px; /* more for a big text, else its symbol is cut */
+    margin: 1px 2px;
+    font-size: 12px;
+    padding-top: 0;
+    padding-bottom: 0;
+}
+/* Tags of films: each kind has its place, the same for all files. One line: what does not fit is shown over the page, under the mouse */
+.tags {
+    float: right;
+    width: 44.5em;
+    max-width: 52%;
+    height: 1.8em;
+    margin: calc(12px - .9em) 0 0 .6em; /* in the middle of the icon */
+    font-size: 11px;
+    line-height: 1.8em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.tags:hover {
+    position: relative;
+    z-index: 3;
+    overflow: visible;
+    white-space: normal;
+}
+.tags:hover > span:not(:empty) {
+    background: #fff;
+    box-shadow: .3em 0 #fff;
+}
+.tags > span {
+    display: inline-block;
+    position: relative;
+    width: 4.7em;
+    margin-right: .3em;
+    vertical-align: top;
+}
+.tags .format, .tags .pixels {
+    width: 5.2em;
+}
+.tags .video {
+    width: 6.5em;
+}
+.tags .sound, .tags .source {
+    width: 7.9em;
+}
+.tags > span > span {
+    display: flex;
+}
+.tags i {
+    flex: none;
+    box-sizing: border-box;
+    width: 100%;
+    margin: .1em 0;
+    border-radius: 3px;
+    padding: 0 .3em;
+    background: #e6e6e6;
+    color: #333;
+    font-style: normal;
+    line-height: 1.6em;
+    vertical-align: top;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.tags .video i, .tags .sound i, .tags .languages i, .tags .subtitles i { /* room for a stack */
+    width: calc(100% - .7em);
+}
+.tags .pixels i, .tags .video i {
+    background: #cfe3fa;
+}
+.tags .sound i, .tags .languages i {
+    background: #d0eecb;
+}
+.tags .subtitles i {
+    background: #fbe3a4;
+}
+/* Several ones are a stack, that opens over the page under the mouse */
+.tags .many i {
+    z-index: 2;
+    border-right: 1px solid rgba(0, 0, 0, .25);
+}
+.tags .many i + i {
+    z-index: 1;
+    margin-left: calc(-100% + 1.05em);
+}
+.tags .many i + i + i {
+    z-index: 0;
+}
+.tags .many i + i + i + i {
+    display: none;
+}
+.tags .many:hover {
+    z-index: 3;
+}
+.tags .many:hover > span {
+    position: absolute;
+    top: 0;
+    right: 0;
+    flex-wrap: wrap;
+    width: max-content;
+    max-width: 22em;
+    border-radius: 3px;
+    background: #fff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, .4);
+}
+.tags .many:hover > span > i {
+    display: block;
+    width: auto;
+    min-width: 4em;
+    margin: .1em;
+}
+@media (min-width: 50rem) {
+    th:nth-child(2) {
+        width: 6.5rem;
+    }
+    th:nth-child(3) {
+        width: 9rem;
+    }
+}
+@media (min-width: 641px) { /* a name has what the buttons and the tags leave, on one line. Not on a phone: it has no tooltip for the rest */
+    html:not(.tv) td a {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        pointer-events: none; /* not what is after the name */
+    }
+    html:not(.tv) td a > * {
+        pointer-events: auto;
+    }
+}
+@media (max-width: 799px) { /* no room, the tags are under the name */
+    html:not(.tv) .tagged {
+        position: relative;
+        padding-bottom: 22px;
+    }
+    html:not(.tv) .tags {
+        position: absolute;
+        bottom: 1px;
+        left: 0;
+        width: 100%;
+        max-width: none;
+        margin: 0;
+    }
 }
 
 /* Menu */
@@ -318,7 +467,6 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     overflow: hidden;
-    overflow-wrap: anywhere;
     font-size: .9rem;
     line-height: 1.2;
 }
@@ -345,6 +493,47 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     padding: 2rem;
     object-fit: contain;
 }
+.tv .tags { /* at the bottom of the preview, that is 7.6rem high */
+    position: absolute;
+    bottom: calc(100% - 7.5rem);
+    left: .1rem;
+    right: .1rem;
+    width: auto;
+    max-width: none;
+    height: auto;
+    margin: 0;
+    font-size: .6rem;
+    white-space: normal;
+}
+.tv .tags > .source {
+    display: none;
+}
+.tv a:focus .tags { /* all of them. shortcut: room for about 30, the list without tiles shows all */
+    line-height: 1.6em;
+    max-height: 7.2rem;
+    background: #fff;
+    overflow: hidden;
+}
+.tv a:focus .tags::before { /* the place of the VLC button */
+    content: '';
+    float: right;
+    width: 2.8rem;
+    height: 1.6rem;
+}
+.tv a:focus .tags span {
+    display: inline;
+    position: static;
+    margin: 0;
+    box-shadow: none;
+}
+.tv a:focus .tags i {
+    display: inline-block;
+    width: auto;
+    min-width: 4em;
+    margin: .05em .1em;
+    border: 0;
+    line-height: 1.5em;
+}
 .tv .posters .fileicon[src^='data:image/jpeg'], .tv .posters video.fileicon {
     padding: 0;
     object-fit: cover;
@@ -355,6 +544,7 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
 /* What is open over the page, a TV page or not */
 .screen, .screen:focus {
     position: fixed;
+    z-index: 5; /* over the header and the tags of the list */
     top: 0;
     left: 0;
     width: 100%;
@@ -436,6 +626,14 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     }
 }
 @media (max-width: 40rem) { /* no room for all of it on two lines */
+    .tags > span {
+        position: static;
+    }
+    .tags .many:hover > span {
+        right: auto;
+        left: 0;
+        max-width: 100%;
+    }
     .tv_bar {
         display: flex;
         flex-wrap: wrap;

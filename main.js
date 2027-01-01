@@ -103,6 +103,11 @@ function format_name(name, link) {
     return el('td', {}, [html], { 'data-sort': link });
 }
 
+// data-sort is the name that is shown, see name_files
+function link_of(row) {
+    return row.querySelector('a').dataset.link;
+}
+
 function format_size(size) {
     var bytes = size;
     for (var u = 0; Math.abs(bytes) >= 1024; bytes /= 1024) u++;
@@ -286,6 +291,7 @@ function setup_files() {
     })
     body.appendChild(t);
 
+    name_files(entries);
     var uitype_func = {
         'photo_gallery': () => sort_table(dom('#fthead'), dom('#ftbody'), 0, false), // TODO gallery mode for images (https://darekkay.com/blog/photography-website/ or https://www.files.gallery/)
         'tvshow_episode': () => sort_table(dom('#fthead'), dom('#ftbody'), 1, true), // sort by size
@@ -303,7 +309,7 @@ function setup_files() {
         el('code', { innerText: "wget -r -c -nH --no-parent --reject 'index.html*' '{0}'".format(document.location) }) // TODO wget add cookie if logged in
     ], { 'class': 'form hide' });
     body.insertBefore(wgetcode, body.firstChild);
-    if (is_tv_page()) { setup_previews(entries); }
+    work_on_screen([...tag_jobs(entries), ...(is_tv_page() ? preview_jobs(entries) : [])]);
 }
 
 

@@ -47,7 +47,7 @@ function remote_tests() {
         QUnit.test('sound_note_of', async function(assert) {
             const real = { has_vlc }, played = { length: 1, start: () => 0, end: () => 2 };
             const note_of = async (sounds, mozHasAudio = false) => {
-                FORMATS.test = { sounds };
+                FORMATS.test = { tracks: async () => { const codecs = await sounds(); return codecs && [{ type: 'video', codec: 'V_AV1' }, ...codecs.map((codec) => ({ type: 'sound', codec }))]; } };
                 const note = sound_note_of({ mozHasAudio, played }, 'a.test'), first = note();
                 await new Promise((resolve) => setTimeout(resolve));
                 return [first, note()];

@@ -68,7 +68,7 @@ function has_scripts(link) {
 
 // 'film.fr.srt' and 'Subs/' are of no use in the listing: the player finds them by itself
 function hide_subtitle_files(rows) {
-    const files = rows.map((tr) => tr.cells[0].dataset.sort);
+    const files = rows.map(link_of);
     const films = files.filter(is_film);
     const subtitles = films.flatMap((film) => srt_files_of(film, files).map(({ file }) => file));
     rows.forEach((tr, i) => tr.classList.toggle('hide', subtitles.includes(files[i]) || films.length > 0 && SUBTITLES_FOLDER.test(files[i])));
@@ -425,8 +425,6 @@ function is_silent({ mozHasAudio, webkitAudioDecodedByteCount, webkitVideoDecode
         && (mozHasAudio === false || webkitAudioDecodedByteCount === 0 && webkitVideoDecodedByteCount > 0);
 }
 
-var SOUND_NAMES = { A_AC3: 'AC-3', 'ac-3': 'AC-3', A_EAC3: 'E-AC-3', 'ec-3': 'E-AC-3', A_DTS: 'DTS', dtsc: 'DTS', A_TRUEHD: 'TrueHD' };
-
 // Gives what to say of a film that is silent. Its tracks are only read then, to know if it has a sound
 function sound_note_of(video, link) {
     const cannot_play = (names) => '🔇 this browser cannot play the sound of this film' + names + (has_vlc() ? ', try 🎞️' : '');
@@ -437,9 +435,9 @@ function sound_note_of(video, link) {
         if (!note) {
             note = cannot_play('');
             if (format) {
-                format.sounds(range_reader(link)).then((sounds) => {
-                    const names = new Set((sounds || []).map((sound) => SOUND_NAMES[sound] || sound));
-                    if (sounds) { note = names.size ? cannot_play(' (' + [...names].join(', ') + ')') : '🔇 this film has no sound'; }
+                format.tracks(range_reader(link)).then((tracks) => {
+                    const names = new Set((tracks || []).filter(({ type }) => type == 'sound').map(({ codec }) => CODEC_NAMES[codec] || codec));
+                    if (tracks) { note = names.size ? cannot_play(' (' + [...names].join(', ') + ')') : '🔇 this film has no sound'; }
                 }).catch(log_failure(link));
             }
         }
