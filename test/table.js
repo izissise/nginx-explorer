@@ -67,6 +67,26 @@ function table_tests() {
             assert.equal(await check(['a', undefined, 'b']), 1, 'and with another file');
         });
     });
+
+    // in a browser: in a window of its own, with main.css
+    QUnit.module('main.css', function() {
+        const test = QUnit[document.body ? 'test' : 'skip'];
+        const box = (element) => element.getBoundingClientRect();
+        const opened = async (width) => {
+            const frame = el('iframe', { srcdoc: '<!DOCTYPE html><link rel="stylesheet" href="main.css">' }, [], { style: 'width: {0}px; height: 600px'.format(width) });
+            const is_loaded = new Promise((resolve) => { frame.onload = resolve; });
+            dom('#qunit-fixture')[0].append(frame);
+            await is_loaded;
+            return { page: frame.contentDocument };
+        };
+        test('the bar of the player has two lines, whatever its buttons', async function(assert) {
+            const { page } = await opened(1100), { element, title, buttons, time, progress } = film_bar('a.mkv');
+            page.body.append(el('div', { className: 'screen' }, [element]));
+            for (buttons.innerText = ''; buttons.children.length < 6; buttons.append(el('input', { type: 'button', value: '🎞️' }))) {
+                assert.ok(box(time).top >= box(title).bottom && box(progress).width > 400 && box(buttons).top < box(title).bottom, buttons.children.length + ' buttons');
+            }
+        });
+    });
 }
 
 if (typeof window !== 'undefined') {

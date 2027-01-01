@@ -18,7 +18,7 @@ function open_film(player, on_choice) {
     const canvas = el('canvas', { width: 0 });
     video.after(canvas);
     const subtitles = subtitle_choice(video, (picture) => draw_picture(canvas, video, picture), on_choice);
-    if (FILM_EXTENSIONS.includes(file_ext(film))) { keep_place(video, PLACE_KEY + document.location.pathname + film); } // not for music
+    if (is_film(film)) { keep_place(video, PLACE_KEY + document.location.pathname + film); } // not for music
     const format = FORMATS[file_ext(film)];
     subtitle_files(film).then((files) => {
         for (const { file, label } of files) { subtitles.add_file(label, () => fetch_srt(file)); }
@@ -81,7 +81,8 @@ function md5(text) {
 
 function vlc_link({ href, host, pathname, protocol }, { userAgent }, subtitles = []) {
     if (userAgent.includes('Android')) { return `intent://${host}${pathname}#Intent;scheme=${protocol.slice(0, -1)};package=org.videolan.vlc;type=video/*;end`; }
-    // a playlist, a computer opens it with VLC. The subtitles are for an add-on of VLC, nginx ignores them
+    // a playlist, a computer opens it with its player for audio/x-mpegurl or application/vnd.apple.mpegurl: Firefox uses one or the other, whatever is said here
+    // The subtitles are for an add-on of VLC, nginx ignores them: VLC refuses the ones that a playlist names
     const name = decodeURIComponent(pathname.split('/').pop()).replace(/\s+/g, ' ');
     const address = subtitles.map((file, i) => (i ? '&' : '?') + 'srt=' + encode_path(file)).reduce((all, one) => (all + one).length > ADDRESS_MAX ? all : all + one, href);
     return 'data:audio/x-mpegurl,' + encodeURIComponent(`#EXTM3U\n#EXTINF:-1,${name}\n${address}\n`);
@@ -198,7 +199,7 @@ async function subtitle_files(film) {
 }
 
 async function srt_files_in_folders(film, files) {
-    const is_only_film = files.filter((file) => FILM_EXTENSIONS.includes(file_ext(file))).length == 1;
+    const is_only_film = files.filter(is_film).length == 1;
     const found = await in_each(await subtitle_folders(files), (folder) => srt_files_in_folder(film, folder, is_only_film));
     for (const wanted of [browser_language(), localStorage.getItem(SUBTITLES_KEY)]) { // the first one is shown: the last chosen, or else the language of the browser
         const at = found.findIndex(({ label }) => label == wanted);

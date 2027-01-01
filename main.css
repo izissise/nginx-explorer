@@ -157,7 +157,7 @@ a, a:visited {
   vertical-align: middle;
 }
 
-td [title='play in VLC'] {
+td [title^='play '] {
     float: right;
 }
 
@@ -230,9 +230,6 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
 .tv :focus {
     outline: .3rem solid #222;
 }
-.tv .screen :focus {
-    outline-color: #f6ba52;
-}
 .tv nav {
     display: flex;
     margin: 0 5rem 1rem .5rem;
@@ -291,6 +288,7 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     border: 0;
 }
 .tv td a {
+    position: relative;
     display: flex;
     align-items: center;
     height: 100%;
@@ -299,7 +297,6 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     overflow: hidden;
 }
 .tv td a:focus {
-    position: relative;
     background: #222;
     color: #fff;
 }
@@ -316,7 +313,7 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
 .tv td a:focus b {
     display: block;
 }
-.tv td span {
+.tv td a > span {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
@@ -335,7 +332,7 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     flex-direction: column;
     align-items: stretch;
 }
-.tv .posters span {
+.tv .posters a > span {
     -webkit-line-clamp: 3;
     margin: .3rem .5rem;
     font-size: .85rem;
@@ -355,7 +352,8 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
 .tv video.fileicon + .fileicon {
     display: none;
 }
-.tv .screen {
+/* What is open over the page, a TV page or not */
+.screen, .screen:focus {
     position: fixed;
     top: 0;
     left: 0;
@@ -363,66 +361,90 @@ input[type="button"]:disabled, input[type="submit"]:disabled, button:disabled, b
     height: 100%;
     background: #000;
     color: #eee;
+    font: 1rem sans-serif;
     outline: none;
 }
-.tv .screen video, .tv .screen img, .tv .screen canvas {
+.screen :focus {
+    outline-color: #f6ba52;
+}
+.screen video, .screen img, .screen canvas {
     width: 100%;
     height: 100%;
     object-fit: contain;
 }
-.tv .screen canvas { /* the subtitles that are pictures, over the film */
+.screen canvas { /* the subtitles that are pictures, over the film */
     position: absolute;
     top: 0;
     left: 0;
     pointer-events: none;
 }
-.tv .tv_bar { /* at the top: the subtitles are at the bottom */
+.tv_bar { /* at the top: the subtitles are at the bottom */
     position: absolute;
     top: 0;
     left: 0;
     right: 0;
     display: grid;
-    grid-template-columns: auto 1fr auto auto;
+    grid-template-columns: auto 1fr auto;
     gap: .5rem 1rem;
     align-items: center;
     padding: 1.2rem 2rem;
     background: rgba(0, 0, 0, .75); /* a TV does not draw gradients over a film */
     transition: opacity .3s;
 }
-.tv.mouse .tv_bar {
-    grid-template-columns: auto 1fr auto auto auto; /* one more, for VLC */
-}
-.tv .tv_bar span:first-child {
+.tv_bar span:first-child {
     grid-column: 1 / 3; /* the title */
     font-size: 1.2rem;
     overflow-wrap: anywhere;
 }
-.tv .tv_bar input {
-    justify-self: end;
+.tv_bar div { /* the buttons */
+    display: grid;
+    grid-auto-flow: column;
+    justify-content: end;
+    gap: 1rem;
 }
-.tv .tv_bar progress {
+.tv_bar input {
+    font-size: 1rem;
+}
+.tv_bar progress {
     width: 100%;
 }
-.tv .tv_bar span:last-of-type {
-    grid-column: 3 / -1; /* the keys */
+.tv_bar span:last-of-type { /* the keys */
     white-space: pre;
 }
-.tv .tv_bar i { /* about the loading, or the photo */
+.tv_bar i { /* about the loading, or the photo */
     grid-column: 1 / -1;
     white-space: pre-wrap;
 }
-.tv .tv_bar a {
+.tv_bar a {
     color: inherit;
 }
-.tv .tv_bar i:empty {
+.tv_bar i:empty {
     display: none;
 }
-.tv .tv_bar b { /* a colored button of the remote */
+.tv_bar b { /* a colored button of the remote */
     margin-left: .8rem;
     border-left: .7rem solid;
     padding-left: .3rem;
     font-weight: normal;
 }
-.tv .idle:not(.awake) .tv_bar {
+.idle:not(.awake) .tv_bar {
     opacity: 0;
+}
+@media (any-hover: none) {
+    .mouse .tv_bar span:last-of-type { /* a phone has no keys */
+        display: none;
+    }
+}
+@media (max-width: 40rem) { /* no room for all of it on two lines */
+    .tv_bar {
+        display: flex;
+        flex-wrap: wrap;
+        padding: .8rem;
+    }
+    .tv_bar div {
+        display: contents;
+    }
+    .tv_bar span:first-child, .tv_bar progress {
+        flex-basis: 100%;
+    }
 }

@@ -328,7 +328,7 @@ function remote_tests() {
                 assert.equal(at(), 'b.mkv', 'the end of the row');
                 assert.notOk(press('ArrowLeft', { altKey: true }), 'a shortcut of the browser');
                 assert.notOk(press('a'), 'not a key of the remote');
-                add_vlc_buttons(true);
+                add_play_buttons(true);
                 press('1'); press('1', { repeat: true });
                 assert.deepEqual([vlc.splice(0), screen()], [has_vlc() ? ['b.mkv'] : [], undefined], '1: VLC, and not the player of the page');
                 focus_on(tiles().find((tile) => tile.dataset.link == 'dir/'));
@@ -373,7 +373,7 @@ function remote_tests() {
                 press('Unidentified', { keyCode: 406 });
                 assert.equal(film(), 'b.mkv', 'blue: the next film, but there is none');
                 press('Unidentified', { keyCode: 405 });
-                assert.deepEqual([film(), dom('.screen').length], ['a.mkv', 1], 'yellow: the one before');
+                assert.deepEqual([film(), dom('.screen').length], ['a.mkv', 1], 'yellow: the one before, that has one sound');
                 press('ColorF3Blue', { repeat: true });
                 assert.equal(film(), 'a.mkv');
                 press('Unidentified', { keyCode: 406 });
@@ -408,7 +408,20 @@ function remote_tests() {
                 press('Backspace');
                 assert.equal(at(), 'photo 1.png', 'on the tile of the last image seen');
 
-                add_vlc_buttons();
+                document.removeEventListener('keydown', on_remote_key); // the normal list
+                document.removeEventListener('click', on_tile_click);
+                document.documentElement.classList.add('mouse');
+                add_play_buttons();
+                const here = [...dom('#ftbody [title="play here"]')];
+                assert.equal(here.length, 2);
+                here[0].click();
+                press(' ');
+                assert.deepEqual([film(), is_paused], ['a.mkv', true], 'the same player, with its keys');
+                press('PageUp');
+                assert.deepEqual([film(), dom('.screen').length], ['b.mkv', 1], 'the next film, not its download');
+                screen().querySelector('[title=close]').click();
+                assert.deepEqual([screen(), at()], [undefined, 'b.mkv']);
+                assert.notOk(press('ArrowDown'), 'the keys are for the page again');
                 const buttons = [...dom('#ftbody [title="play in VLC"]')];
                 assert.equal(buttons.length, has_vlc() ? 2 : 0, 'the normal list: one for each film');
                 if (has_vlc()) { buttons[1].click(); assert.equal(vlc.pop(), 'b.mkv'); }

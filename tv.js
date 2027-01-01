@@ -1,4 +1,5 @@
-/* The pages on a TV: tiles and a player, used with the arrows, OK and Back of a remote. Loaded after main.js and video.js */
+/* The pages on a TV: tiles and a player, used with the arrows, OK and Back of a remote. The ▶️ of the other pages opens this player too.
+Loaded after main.js and video.js */
 
 var TV_KEY = 'ngxp tv'; // localStorage: 'yes' or 'no', once chosen with the 🛋️ button
 var TV_LAST_TILE_KEY = 'ngxp tv last tile '; // sessionStorage, one for each directory
@@ -28,8 +29,8 @@ function toggle_tv() {
 function setup_tv() {
     // having no mouse is only a hint: the 🛋️ button stays, to leave these pages on a computer
     dom('#menu input[title="TV mode"]')[0].classList.toggle('hide', is_tv(navigator, true));
-    add_vlc_buttons(is_tv_page());
-    if (!is_tv_page()) { return; }
+    add_play_buttons(is_tv_page());
+    if (!is_tv_page()) { document.documentElement.classList.add('mouse'); return; } // or a finger
 
     const { pathname } = document.location;
     document.documentElement.classList.add('tv');
@@ -68,7 +69,7 @@ function has_scripts(link) {
 // 'film.fr.srt' and 'Subs/' are of no use in the listing: the player finds them by itself
 function hide_subtitle_files(rows) {
     const files = rows.map((tr) => tr.cells[0].dataset.sort);
-    const films = files.filter((file) => FILM_EXTENSIONS.includes(file_ext(file)));
+    const films = files.filter(is_film);
     const subtitles = films.flatMap((film) => srt_files_of(film, files).map(({ file }) => file));
     rows.forEach((tr, i) => tr.classList.toggle('hide', subtitles.includes(files[i]) || films.length > 0 && SUBTITLES_FOLDER.test(files[i])));
 }
@@ -118,6 +119,7 @@ function keys_for(actions) {
 
 function on_remote_key(event) {
     const { target } = event, key = KEY_OF_CODE[event.keyCode] || event.key;
+    if (event.defaultPrevented) { return; } // the open screen did it
     if (event.altKey || event.ctrlKey || event.metaKey) { return; } // a shortcut of the browser
     const is_text = ['text', 'password'].includes(target.type);
     if (is_text && (key.length == 1 || ['ArrowLeft', 'ArrowRight', 'Backspace'].includes(key))) { return; } // for the text
@@ -190,15 +192,9 @@ function box_towards(key, from, boxes) {
 function on_tile_click(event) {
     const tile = event.target.closest('#ftbody a');
     if (!tile) { return; }
-    const { link } = tile.dataset, ext = file_ext(link);
+    const { link } = tile.dataset, open = is_image(link) ? open_image : is_playable(tile) && open_player;
     sessionStorage.setItem(TV_LAST_TILE_KEY + document.location.pathname, link);
-    if (IMAGE_EXTENSIONS.includes(ext)) {
-        event.preventDefault();
-        open_image_on_tv(tile);
-    } else if (is_playable(tile)) {
-        event.preventDefault();
-        open_film_on_tv(tile);
-    }
+    if (open) { event.preventDefault(); open(tile); }
 }
 
 function is_playable({ dataset }) {
@@ -215,6 +211,7 @@ function open_screen(screen, keys, on_close) {
         focus_on(on_close());
     };
     remote_keys = { ...keys, ...keys_for({ back: close }) };
+    screen.addEventListener('keydown', on_remote_key); // only a TV page listens to them all the time
     screen.classList.add('screen');
     screen.tabIndex = -1; // can have the focus, to get the keys
     document.body.append(screen);
@@ -234,8 +231,8 @@ function map_link([latitude, longitude]) {
     });
 }
 
-function open_image_on_tv(tile) {
-    const images = tiles().filter(({ dataset }) => IMAGE_EXTENSIONS.includes(file_ext(dataset.link)));
+function open_image(tile) {
+    const images = tiles().filter(({ dataset }) => is_image(dataset.link));
     const img = el('img'), title = el('span'), keys = el('span'), bar = el('div', { className: 'tv_bar' }, [title, keys, el('i')]);
     const screen = el('div', {}, [img, bar]);
     let current = images.indexOf(tile);
@@ -265,13 +262,13 @@ function open_image_on_tv(tile) {
 
 function film_player(link) {
     return el('div', { className: 'player' }, [
-        el('video', { preload: 'none' }, [
+        el('video', { preload: 'none', playsInline: true }, [ // else an iPhone opens its own player, without this one's bar
             el('source', { src: encodeURIComponent(link) }) // no type: browsers that say no to mkv or avi may still play them
         ]),
     ], { 'data-film': link });
 }
 
-function open_film_on_tv(tile) {
+function open_player(tile) {
     const { link } = tile.dataset;
     const player = film_player(link), video = player.querySelector('video');
     const bar = film_bar(link);
@@ -288,7 +285,7 @@ function open_film_on_tv(tile) {
     const restart = () => { video.currentTime = 0; play(); };
     const once = (action) => ({ repeat }) => { if (!repeat) { action(); } }; // not again while the key is held
 
-    player.append(el('div', {}, Object.values(bar), { 'class': 'tv_bar' }));
+    player.append(bar.element);
     hide_bar_when_idle(player);
     for (const event of ['timeupdate', 'play', 'pause', 'waiting', 'canplay', 'loadedmetadata', 'ratechange']) { video.addEventListener(event, draw); }
     player.addEventListener('error', () => { bar.title.innerText = '⚠️ This browser cannot play {0}'.format(link); draw(); }, true);
@@ -298,6 +295,7 @@ function open_film_on_tv(tile) {
     bar.speed.addEventListener('click', next_speed);
     bar.subtitles.addEventListener('click', () => film.next(1));
     if (bar.vlc) { bar.vlc.addEventListener('click', to_vlc); }
+    if (bar.close) { bar.close.addEventListener('click', () => close()); }
     bar.progress.addEventListener('click', ({ offsetX }) => { video.currentTime = offsetX / bar.progress.offsetWidth * video.duration; });
 
     let tile_after = tile;
@@ -305,7 +303,7 @@ function open_film_on_tv(tile) {
         const films = tiles().filter(is_playable), other = films[films.indexOf(tile) + step];
         if (!other) { return; } // this is the first one or the last one
         close();
-        other.click();
+        on_tile_click({ target: other, preventDefault() {} });
     });
     const close = open_screen(player, keys_for({
         play_or_pause: once(play_or_pause),
@@ -342,7 +340,7 @@ function open_film_on_tv(tile) {
     const film = open_film(player, (name) => { bar.subtitles.value = '💬 ' + name; });
     const timer = setInterval(() => { loader.check(); draw(); }, LOAD_CHECK_MS);
     video.preload = 'auto';
-    if (FILM_EXTENSIONS.includes(file_ext(link))) { loader.fill(); } else { play(); }
+    if (is_film(link)) { loader.fill(); } else { play(); }
     draw();
 }
 
@@ -359,16 +357,17 @@ function vlc_button(onclick = null) {
     return el('input', { type: 'button', value: '🎞️', title: 'play in VLC', onclick });
 }
 
-// On a TV page, only the selected tile shows it, and it is in the tile: the arrows do not stop on it
-function add_vlc_buttons(is_tv_page) {
-    if (!has_vlc()) { return; }
+// On a TV page OK plays, and only the selected tile shows the one of VLC, in the tile: the arrows do not stop on it
+function add_play_buttons(is_tv_page) {
     for (const tile of tiles().filter(is_playable)) {
+        if (!is_tv_page) { tile.parentNode.prepend(el('input', { type: 'button', value: '▶️', title: 'play here', onclick: () => open_player(tile) })); }
+        if (!has_vlc()) { continue; }
         const onclick = (event) => {
             event.preventDefault();
             event.stopPropagation(); // else the tile opens too
             play_in_vlc(tile.dataset.link);
         };
-        if (is_tv_page) { tile.append(el('b', { innerText: '1 🎞️', title: 'play in VLC', onclick })); } else { tile.after(vlc_button(onclick)); }
+        if (is_tv_page) { tile.append(el('b', { innerText: '1 🎞️', title: 'play in VLC', onclick })); } else { tile.parentNode.prepend(vlc_button(onclick)); }
     }
 }
 
@@ -385,17 +384,23 @@ function tv_speeds() {
 function film_bar(link) {
     const colors = { red: '⏹', limegreen: '‹ 💬', gold: '⏮', dodgerblue: '⏭' };
     const has_colors = 'VK_RED' in window; // a TV with these buttons on its remote
-    return {
-        title: el('span', { innerText: link }),
-        speed: el('input', { type: 'button', title: 'speed' }),
-        subtitles: el('input', { type: 'button', title: 'subtitles' }),
+    const button = (title, more) => el('input', { type: 'button', title, ...more });
+    const buttons = {
+        speed: button('speed'),
+        subtitles: button('subtitles'),
         ...(is_pointed() && has_vlc() ? { vlc: vlc_button() } : {}),
+        ...(is_pointed() ? { close: button('close', { value: '✖️' }) } : {}),
+    };
+    const parts = {
+        title: el('span', { innerText: link }),
+        buttons: el('div', {}, Object.values(buttons)),
         time: el('span'),
         progress: el('progress'),
         keys: el('span', { innerText: '◀ ▶ 10 s   ▲ 💬   ▼ ⏩   OK ⏯' + (has_colors ? '' : '   0 ⏹') + (has_vlc() ? '   1 🎞️' : '') },
             Object.keys(has_colors ? colors : {}).map((color) => el('b', { innerText: colors[color], style: 'border-color: ' + color }))),
         note: el('i'),
     };
+    return { element: el('div', { className: 'tv_bar' }, Object.values(parts)), ...parts, ...buttons };
 }
 
 function draw_film_bar({ time, progress, speed, note }, video, at, loader, sound_note) {
@@ -570,7 +575,7 @@ function setup_tile_film() {
     document.addEventListener('focusin', ({ target }) => {
         clearTimeout(timer);
         if (video) { close_video(video); video.remove(); }
-        const icon = FILM_EXTENSIONS.includes(file_ext(target.dataset.link || '')) && target.querySelector('.preview');
+        const icon = is_film(target.dataset.link || '') && target.querySelector('.preview');
         timer = icon && setTimeout(() => {
             if (!icon.src.startsWith('data:')) { video = tile_film(target.dataset.link, icon); }
         }, TILE_FILM_AFTER_MS);

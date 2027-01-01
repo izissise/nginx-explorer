@@ -226,6 +226,14 @@ var FILM_EXTENSIONS = ['mkv', 'avi', 'webm', 'mov', 'mp4', 'm4v'];
 var SOUND_EXTENSIONS = ['mp3', 'wav', 'ogg', 'aac', 'flac'];
 var IMAGE_EXTENSIONS = ['gif', 'png', 'jpeg', 'jpg', 'bmp', 'webp'];
 
+function is_film(link) {
+    return FILM_EXTENSIONS.includes(file_ext(link));
+}
+
+function is_image(link) {
+    return IMAGE_EXTENSIONS.includes(file_ext(link));
+}
+
 function files_stats_auto_sort(fpre_cnt, fext_cnt, fcount) {
     var uitype = 'default';
     var getcnt = (list) => list.reduce((acc, key) => acc + ((fext_cnt[key] !== undefined) ? fext_cnt[key] : 0), 0);
