@@ -10,6 +10,16 @@
   <script>
         QUnit.config.autostart = false;
 
+        // A test that leaves this page never stops: it has failed, so it runs first on the next page, and leaves again
+        if (window.navigation) {
+            navigation.addEventListener('navigate', (event) => {
+                const { current } = QUnit.config;
+                if (!current || event.userInitiated) { return; }
+                event.preventDefault();
+                current.assert.ok(false, `leaves the page for ${event.destination.url}, the focus is on ${document.activeElement.outerHTML.slice(0, 200)} ${new Error().stack}`);
+            });
+        }
+
         // Plain text results on the console too (TAP), so the suite can run headless
         // (eg `firefox --headless` with the devtools.console.stdout.content pref)
         QUnit.reporters.tap.init(QUnit);

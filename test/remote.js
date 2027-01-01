@@ -285,10 +285,10 @@ function remote_tests() {
         QUnit[document.body ? 'test' : 'skip']('a listing and its player', async function(assert) {
             const LINKS = ['a.mkv', 'a.fr.srt', 'b.mkv', 'other.srt', 'photo 1.png', 'photo 2.png', 'dir/', 'Subs/'];
             const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
-            const rows = LINKS.map((link) => el('tr', { style: 'display: block; height: 20px' }, [format_name(link, link), format_size(1000)]));
+            const rows = LINKS.map((link) => el('tr', { style: 'display: block; height: 100px' }, [format_name(link, link), format_size(1000)]));
             const list = table(['Filename'], rows);
             dom('#qunit-fixture')[0].append(el('style', { innerText: '.hide { display: none !important }' }), list);
-            dom('#ftbody')[0].style = 'display: grid; grid-template-columns: 100px 100px';
+            dom('#ftbody')[0].style = 'display: grid; grid-template-columns: 400px 400px';
             const real = { film_player, open_film, play_in_vlc, film_loader, range_reader, exif_of, photo_details }, vlc = [];
             range_reader = (link) => async () => link;
             exif_of = (start) => start;
@@ -435,6 +435,17 @@ function remote_tests() {
             }
         });
 
+        // the app stops listening after the test (else each click on this page goes to what has the focus), and the real mouse waits
+        const without_mouse = () => {
+            const { prototype } = EventTarget, real = prototype.addEventListener, added = [], MOUSE = ['mousemove', 'mousedown', 'click', 'wheel'];
+            const ignore = (event) => { if (event.isTrusted) { event.stopImmediatePropagation(); event.preventDefault(); } };
+            prototype.addEventListener = function(...args) { added.push([this, args]); real.apply(this, args); };
+            for (const type of MOUSE) { window.addEventListener(type, ignore, { capture: true, passive: false }); }
+            return () => {
+                prototype.addEventListener = real;
+                for (const [target, args] of added) { target.removeEventListener(...args); }
+            };
+        };
         QUnit[document.body ? 'test' : 'skip']('a remote with a cursor', async function(assert) {
             const page = document.documentElement, keys = [], real_keys = remote_keys, style = page.style.cssText;
             const key = ({ key, repeat }) => { keys.push(key + (repeat ? ' held' : '')); };
@@ -446,6 +457,7 @@ function remote_tests() {
             button.addEventListener('click', () => { clicks++; });
             dom('#qunit-fixture')[0].append(button);
             remote_keys = { ArrowRight: key, ArrowDown: key, ArrowLeft: key };
+            const with_mouse = without_mouse();
             document.addEventListener('keydown', on_remote_key);
             setup_cursor_remote();
             try {
@@ -483,7 +495,7 @@ function remote_tests() {
                 page.classList.remove('cursor', 'mouse');
                 page.scrollTo(0, 0);
                 remote_keys = real_keys;
-                document.removeEventListener('keydown', on_remote_key);
+                with_mouse();
             }
         });
 
